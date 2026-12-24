@@ -1,0 +1,310 @@
+"""Pure speech-to-intent parser (English, Hindi, Hinglish). No side effects, so it is fully testable."""
+from __future__ import annotations
+import difflib, re
+from pathlib import Path
+
+ALIASES = {
+    "chrome": "Google Chrome", "google chrome": "Google Chrome", "brave": "Brave Browser", "brave browser": "Brave Browser",
+    "whatsapp": "WhatsApp", "whats app": "WhatsApp", "what's app": "WhatsApp", "settings": "System Settings",
+    "system preferences": "System Settings", "zoom": "zoom.us", "vs code": "Visual Studio Code", "vscode": "Visual Studio Code",
+    "wispr": "Wispr Flow", "whisper flow": "Wispr Flow", "chat gpt": "ChatGPT", "docs": "Google Docs", "sheets": "Google Sheets",
+    "slides": "Google Slides", "anti gravity": "Antigravity", "calender": "Calendar", "music app": "Music",
+}
+SITES = {
+    "youtube": "https://www.youtube.com", "linkedin": "https://www.linkedin.com/feed/", "instagram": "https://www.instagram.com",
+    "gmail": "https://mail.google.com", "google": "https://www.google.com", "github": "https://github.com",
+    "reddit": "https://www.reddit.com", "twitter": "https://x.com", "x": "https://x.com",
+    "wikipedia": "https://en.wikipedia.org", "whatsapp web": "https://web.whatsapp.com", "facebook": "https://www.facebook.com", "netflix": "https://www.netflix.com",
+}
+
+def discover_apps() -> dict:
+    found = {}
+    for root in ("/System/Applications", "/System/Applications/Utilities", "/Applications", Path.home() / "Applications"):
+        for e in Path(root).glob("*.app"):
+            found[e.stem.lower()] = e.stem
+    if Path("/System/Library/CoreServices/Finder.app").exists():
+        found["finder"] = "Finder"
+    names = set(found.values())
+    found.update({k: v for k, v in ALIASES.items() if v in names})
+    return found
+
+APPS = discover_apps()
+
+def names(app, said):
+    """True if the user's words name this app."""
+    return any(re.search(rf"\b{re.escape(k)}\b", said, re.I) for k in [app.lower(), app.lower().split()[-1]] + [k for k, v in ALIASES.items() if v == app])
+
+def match_app(name, apps=None):
+    apps = APPS if apps is None else apps
+    n = re.sub(r"^(?:the|my|a)\s+|\s+(?:app|application)$", "", name.lower().strip()).strip()
+    if not n or len(n.split()) > 4:
+        return None
+    if n in apps:
+        return apps[n]
+    pre = [v for k, v in apps.items() if len(n) >= 4 and k.startswith(n)]
+    if pre:
+        return min(pre, key=len)
+    c = difflib.get_close_matches(n, apps, 1, .8)
+    return apps[c[0]] if c else None
+
+_DEV = [("व्हाट्सएप", "whatsapp"), ("व्हाट्सऐप", "whatsapp"), ("वॉट्सऐप", "whatsapp"), ("क्रोम", "chrome"), ("ब्रेव", "brave"),
+        ("यूट्यूब", "youtube"), ("गूगल", "google"), ("इंस्टाग्राम", "instagram"), ("कैलकुलेटर", "calculator"), ("नोट्स", "notes"),
+        ("प्रोफाइल", "profile"), ("प्रोफ़ाइल", "profile"), ("स्क्रीनशॉट", "screenshot"), ("स्क्रीन", "screen"), ("मैसेज", "message"),
+        ("बंद करो", "band karo"), ("बंद कर दो", "band karo"), ("खोल दो", "kholo"), ("खोलो", "kholo"), ("ओपन", "open"), ("रुको", "ruko"),
+        ("करो", "karo"), ("नीचे", "neeche"), ("ऊपर", "upar"), ("स्क्रॉल", "scroll"), ("आवाज़", "volume"), ("आवाज", "volume"),
+        ("बढ़ाओ", "badhao"), ("कम", "kam"), ("टाइम", "time"), ("समय", "time"), ("क्या", "kya"), ("कितने बजे", "kitne baje"),
+        ("बैटरी", "battery"), ("जार्विस", "jarvis"), ("हाँ", "haan"), ("हां", "haan"), ("नहीं", "nahi"), ("भेजो", "bhejo"), ("भेज दो", "bhej do")]
+
+_LEAD = (r"^(?:okay|ok|alright|hey|hi|hello|yo|jarvis|buddy|bro|bhai|yaar|yar|bandha|please|so|now|well|listen|just|like|uh+|um+|hmm+|and|"
+         r"right(?:\s+right)*\s+now|go ahead(?:\s+and)?|"
+         r"(?:can|could|would|will) you(?: please)?|(?:i|we) (?:want|need|would like|'d like) (?:you )?to|i wanna|how are you|let'?s|"
+         r"zara|suno|acha|accha|mera|meri|mere)(?=[\s,]|$)[\s,]*")
+_DIVERT = (r"^(?:no[\s,]+wait|wait[\s,]+wait|wait[\s,]+no|wait|hold on|instead|actually|change of plans?|forget (?:that|it)|never\s?mind|scratch that|"
+           r"stop and|no no|nahi|arre)(?=[\s,]|$)[\s,]*")
+_TAIL = r"[\s,]+(?:right now|right|now|please|buddy|bro|yaar|yar|bhai|man|okay|ok|thanks|thank you|instead|jarvis|na|zara|for me)$"
+STOP = re.compile(r"(?:please )?(?:stop|cancel|abort|wait|hold on|pause|ruko|ruk jao|ruk ja|bas|band karo|rehne do|chhodo|chodo|never ?mind|forget it)"
+                  r"(?: (?:that|it|this|now|please|buddy|bro|jarvis|yaar|bhai|everything|karo))*", re.I)
+YES = re.compile(r"(?:yes|yeah|yep|yup|sure|ok(?:ay)?|haan?|ha|confirm|confirmed|do it|go ahead|send|send it|bhej do|bhejo|kar do|theek hai|correct)"
+                 r"(?:[ ,]+(?:yes|please|send it|do it|go ahead|bhej do|kar do|bro|buddy|bhai|yaar|jarvis))*", re.I)
+NO = re.compile(r"(?:no|nope|nah|nahi|mat|mat bhejo|don'?t(?: send)?(?: it)?|do not(?: send)?(?: it)?|cancel(?: it| that)?|leave it|rehne do)(?:[ ,]+(?:no|please|don'?t send it|bro|bhai|yaar|jarvis))*", re.I)
+
+def romanise(s):
+    for d, r in _DEV:
+        s = s.replace(d, r)
+    return s
+
+def _strip(s, *pats):
+    prev = None
+    while prev != s:
+        prev = s
+        for p in pats:
+            s = re.sub(p, "", s, flags=re.I).strip(" ,")
+    return s
+
+def clean(raw):
+    s = romanise(raw.strip()).replace("’", "'")
+    s = re.sub(r"\bminimise\b", "minimize", s, flags=re.I)
+    s = re.sub(r"[?!।]+", " ", s)
+    s = re.sub(r"[.,;\s]+$", "", re.sub(r"\s+", " ", s)).strip()
+    return _strip(s, _DIVERT, _LEAD, _TAIL)
+
+def _plain(raw):
+    return re.sub(r"\s+", " ", re.sub(r"[^\w' \u0900-\u097f]", " ", romanise(raw))).strip()
+
+def is_stop(raw): return bool(STOP.fullmatch(re.sub(r"^(?:(?:hey|ok|okay|no) )?jarvis ", "", _plain(raw), flags=re.I)))
+def is_yes(raw): return bool(YES.fullmatch(_plain(raw)))
+def is_no(raw): return bool(NO.fullmatch(_plain(raw))) or is_stop(raw)
+def addressed(raw): return bool(re.search(r"\bjarvis\b", romanise(raw), re.I))
+
+def message_body(raw):
+    """Strip 'just say that ...' wrappers from dictated message text, keep the rest as spoken."""
+    s = _strip(raw.strip(), r"^(?:okay|ok|jarvis|just|please)[\s,]+(?=(?:just|say|tell|write|type|bolo|likho)\b)")
+    s = re.sub(r"^(?:(?:just )?(?:say|write|type)(?: that)?|tell (?:him|her|them)(?: that)?|(?:bolo|likho)(?: ki)?)[\s,]+", "", s, flags=re.I)
+    return s.strip(" ,") or raw.strip()
+
+SHORTCUTS = {
+    "new tab": ["cmd", "t"], "close tab": ["cmd", "w"], "close this tab": ["cmd", "w"], "close the tab": ["cmd", "w"], "refresh": ["cmd", "r"], "reload": ["cmd", "r"], "copy": ["cmd", "c"],
+    "paste": ["cmd", "v"], "undo": ["cmd", "z"], "redo": ["cmd", "shift", "z"], "save": ["cmd", "s"], "select all": ["cmd", "a"],
+    "find": ["cmd", "f"], "enter": ["return"], "return": ["return"], "escape": ["escape"], "tab": ["tab"], "space": ["space"],
+    "go back": ["cmd", "["], "go forward": ["cmd", "]"], "minimize": ["cmd", "m"], "minimize this": ["cmd", "m"], "minimize this window": ["cmd", "m"], "minimize the window": ["cmd", "m"], "next tab": ["ctrl", "tab"], "new window": ["cmd", "n"],
+}
+SHORTCUTS.update({k + t: ["cmd", "r"] for k in ("reload", "refresh") for t in (" the page", " this page", " page", " it", " this")})
+_BRAIN = r"(codex|codecs|kodex|chat ?gpt|open ?ai|claude|claud|cloud|anti ?gravity|gemini)"
+def brain_name(w): return "antigravity" if re.match(r"anti|gem", w) else "claude" if w.startswith("cl") else "codex"
+TWO = re.compile(r"\b(?:and|then|aur|phir)\s+(?:then\s+|phir\s+)?(?:scroll|open|click|play|pause|write|type|press|go|close|search|send|make|draw|tell|show|read|copy|save|pick|find|work|calculate|add|put|turn|start|minimi[sz]e|message|switch)\b", re.I)
+VAGUE = re.compile(r"(?:to |a |an |the )*(?:me|us|him|her|them|it|this|that|everyone|someone|somebody|saying|again|back)\b", re.I)      # needs context
+DESCRIBED = re.compile(r"\b(?:that (?:says|is|was|has)|which|side|corner|first|second|third|last|next to|below|above|under|near|video|picture|photo|one|wala|wali|it|this)\b", re.I)
+_WA = r"(?:\s+(?:on|in|pe|par)\s+whats\s?app)?"
+
+COMPOSE = re.compile(r"\b(?:poems?|haikus?|essays?|story|stories|paragraphs?|e-?mails?|letters?|lines?|jokes?|summary|captions?|lists?|repl(?:y|ies)|about|"
+                     r"something|kuch|(?:in|into|on) (?:the |my )?(?:notes?|textedit|word|pages|docs?|chrome|whats ?app|mail|gmail|excel|sheets?))\b", re.I)
+STEER = re.compile(r"(?:no|nahi|not|wait|actually|instead|also|and|now|then|next|make|change|use|open|close|go|write|type|click|press|put|add|remove|delete|don'?t|do|"
+                   r"move|draw|scroll|send|try|stop|faster|slower|bigger|smaller|more|less|again|undo|show|find|search|play|select|save|create|start|bro|jarvis|"
+                   r"karo|likho|kholo|aur|ab|phir|can you|could you|i want|i said|i need|let'?s)\b", re.I)
+def steers(raw): return addressed(raw) or bool(STEER.match(_strip(_plain(raw), r"^(?:ok(?:ay)?|hey|bro|please|yaar|bhai)\b\s*")))
+
+def _open_target(t):
+    t = re.sub(r"^(?:the|my|app|a)\s+", "", t.strip(), flags=re.I)
+    t = re.sub(r"\s+(?:app|application|website|site)$", "", t, flags=re.I).strip()
+    low = t.lower()
+    if low in SITES:
+        return {"kind": "url", "url": SITES[low], "label": t}
+    dom = re.sub(r"\s*(?:\.|\bdot\b)\s*", ".", low)
+    if re.fullmatch(r"(?:[a-z0-9-]+\.)+(?:com|org|net|io|ai|in|co|xyz|dev|app)(?:/\S*)?", dom):
+        return {"kind": "url", "url": "https://" + dom, "label": dom}
+    app = match_app(low)
+    return {"kind": "open", "app": app} if app else None
+
+def _profile(s):
+    if not re.search(r"\bprofile\b", s, re.I):
+        return None
+    b = "Brave Browser" if re.search(r"\bbrave\b", s, re.I) else "Google Chrome" if re.search(r"\bchrome\b", s, re.I) else None
+    then = ""
+    m = re.match(r"(.*?\bprofile\b.*?)\s+(?:and|aur)\s+(?:then\s+)?(.+)$", s, re.I)
+    if m:
+        s, then = m.group(1), m.group(2)
+    s = re.sub(r"\b(?:open|switch|change|launch|use|go|and|then|aur|please|up|to|the|my|in|on|google|chrome|brave|browser|kholo|khol|do|karo|wala|wali|ko|mein|me|se)\b", " ", s, flags=re.I)
+    a, _, z = re.sub(r"\s+", " ", s).partition("profile")
+    name = re.sub(r"^(?:\s*(?:named|called|name|as|is|of|for))+", "", z, flags=re.I).strip() or a.strip()
+    return {"kind": "profile", "name": name, "browser": b, "then": then} if name else None
+
+def parse(raw):
+    """Return an intent dict, or None if this is not a built-in command."""
+    s = re.sub(r"^(open|close|launch|click|find|search|switch to),\s*", r"\1 ", clean(raw), flags=re.I); low = s.lower(); plain = _plain(raw).lower()
+    if is_stop(raw):
+        return {"kind": "stop"}
+    low = re.sub(r"\b(?:thoda|thodi|zara)(?: sa| si)?\s+", "", low)
+    if re.fullmatch(r"(?:quit|exit|shut ?down|band karo)(?: down)? (?:jarvis|yourself|everything|the orb|orb)|(?:jarvis )?(?:quit|exit|shut ?down)", plain) \
+            or re.fullmatch(r"(?:close|turn off|switch off|stop running|band ho ja\w*|band kar\w*)(?: (?:yourself|yourself down|jarvis|the orb|khud ko))|(?:turn|switch|shut|close) yourself (?:off|down)|(?:jarvis |khud ko |tum )?band ho ja\w*", re.sub(r"\s+", " ", raw.lower()).strip(" .!?,")):
+        return {"kind": "quit"}
+    if not low:
+        return {"kind": "hello"} if re.search(r"\b(?:hi|hello|hey|yo|jarvis)\b", plain) else None
+
+    # information
+    if re.fullmatch(r"(?:what(?:'s| is)? (?:the )?|tell me (?:the )?|current )?time(?: is it| kya (?:hua|hai|ho raha hai)| batao)?|what time is it.*|kitne baje(?: hain| hai)?", low):
+        return {"kind": "time"}
+    if re.fullmatch(r"(?:what(?:'s| is)? |tell me )?(?:the |today'?s )?(?:date|day)(?: is it| today| is it today)?|what(?:'s| is) today'?s (?:date|day)|aaj (?:kya|kaun sa|konsa) (?:date|din|tareekh) hai", low):
+        return {"kind": "date"}
+    if re.fullmatch(r"(?:what(?:'s| is)? |how much |check )?(?:the |my )?battery(?: (?:level|percentage|status|left|do i have|kitni hai))*", low):
+        return {"kind": "battery"}
+    if re.fullmatch(r"(?:take |capture |grab )?(?:a |the )?screen ?shot(?: lo| le lo| karo)?", low):
+        return {"kind": "screenshot"}
+
+    # reading the screen
+    m = re.fullmatch(r"read (?:the )?(?:(top|bottom|left|right|middle)(?: side| half| part)?(?: of (?:the |my )?(?:screen|page|window))?|(?:my |the |this )?(?:screen|page|window)|this)", low)
+    if m:
+        return {"kind": "read", "region": m.group(1)}
+    if re.fullmatch(r"(?:what(?:'s| is)|describe|tell me what(?:'s| is)) (?:there )?(?:on |in )?(?:my |the |this )?(?:screen|page|window)(?: right now| showing)?|what (?:do|can) you see(?: on (?:my |the )?screen)?|what am i looking at|(?:meri |mere )?screen (?:pe|par) kya hai", low):
+        return {"kind": "read", "region": None}
+
+    # messaging: before open/click so "open whatsapp and message X" lands here
+    pre = r"(?:open (?:my |the )?whats ?app and (?:then )?)?"
+    m = re.fullmatch(pre + r"(?:send (?:a |the )?(?:whats ?app )?(?:message|text|msg) to|send (?:a )?whats ?app to|message|text|whats ?app|tell) (.+?)" + _WA + r"\s*(?:,|:|saying(?: that)?|that says|that|ki|and (?:say|tell (?:him|her|them)))\s+(.+)", s, re.I)
+    if m and not VAGUE.match(m.group(1)):
+        return {"kind": "wa", "contact": m.group(1).strip(), "body": m.group(2).strip()}
+    m = re.fullmatch(r"(.+?) ko (?:whats ?app |ek )?(?:pe |par )?(?:message|msg|text)(?: karo| bhejo| bhej do| kar do)?(?: ki (.+))?", s, re.I)
+    if m:
+        return {"kind": "wa", "contact": m.group(1).strip(), "body": (m.group(2) or "").strip()}
+    m = re.fullmatch(pre + r"(?:send (?:a |the )?(?:whats ?app )?(?:message|text|msg) to|message|text|open (?:the |my )?chat (?:with|of)) (.+?)" + _WA, s, re.I)
+    if m and not VAGUE.match(m.group(1)) and m.group(1).lower() != "whatsapp" and len(m.group(1).split()) <= 4:
+        return {"kind": "wa", "contact": m.group(1).strip(), "body": ""}
+
+    p = _profile(s)
+    if p:
+        return p
+
+    if re.fullmatch(r"(?:clear|remove|erase|hide|get rid of) (?:the |all |all the |my |your )*(?:drawings?|annotations?|markings?|marks)(?: (?:on|from) (?:the |my )?screen)?", low):
+        return {"kind": "undraw"}
+
+    # scrolling, typing, shortcuts
+    if re.fullmatch(r"(?:again|once more|(?:a (?:little |bit )?|little |some )?more|keep going|aur|thoda aur|phir se)", low): return {"kind": "more"}
+    m = re.fullmatch(r"(?:please )?(?:(?:keep (?:on )?|continuously |slowly )scroll(?:ing)?(?: (?:the page|slowly))*(?: (down|up))?(?: (?:the page|slowly))*|scroll (?:the page )?(down|up) (?:slowly|continuously|until i (?:say|tell you to) stop)|scroll karte raho)", low)
+    if m: return {"kind": "glide", "direction": "up" if "up" in m.groups() else "down", "end": False}
+    m = re.fullmatch(r"(?:please )?(?:scroll|go|take me|jump)(?: (?:all the way|right|down|up))*(?: to)? (?:the )?(?:very )?(bottom|end|top|start|beginning)(?: of (?:the |this )?(?:page|document|chat))?", low)
+    if m: return {"kind": "glide", "direction": "down" if m.group(1) in ("bottom", "end") else "up", "end": True}
+    m = re.fullmatch(r"(?:(?:keep |please )?scroll(?: (?:to|a bit|a little|the page))* (down|up)(?: a bit| a little| more)?|(neeche|upar)(?: scroll)?(?: karo| kar do)?|scroll (neeche|upar)(?: karo)?)", low)
+    if m:
+        return {"kind": "scroll", "direction": "up" if set(m.groups()) & {"up", "upar"} else "down"}
+    m = re.fullmatch(r"type(?: (?:out|that))? (.+)", s, re.I)          # only "type" is literal; "write ..." needs thought
+    if m and not COMPOSE.search(m.group(1)):
+        return {"kind": "type", "text": m.group(1)}
+    k = re.sub(r"^(?:press|hit|open (?:a )?|do )\s*(?:the )?|\s+(?:key|button)$", "", low).strip()
+    if k in SHORTCUTS and not (k == "find" and low != "find"):
+        return {"kind": "keys", "keys": SHORTCUTS[k], "label": k}
+
+    m = re.fullmatch(r"(?:(?:make|turn|put) (?:it|this|that|the (?:video|window)|video)(?: in(?:to)?| on)? |go |enter |open (?:in )?)?(?:full ?screen)(?: mode)?(?: please| karo| kar do)?|((?:exit|leave|close|come out of|get out of|minimi[sz]e|stop) (?:the )?full ?screen(?: mode)?)(?: please)?", low)
+    if m: return {"kind": "fullscreen", "on": not m.group(1)}
+
+    # pointing and clicking
+    if not re.search(r"\b(?:and|then|aur|phir)\b", low) and len(low.split()) <= 12:
+        t = re.sub(r"^(?:(?:can|could|will) you |please |just |help me )+|(?: (?:please|for me|to me))+$", "", s, flags=re.I)
+        t, _, tint = re.fullmatch(r"(.+?)(?:( in| with)(?: a)? (red|blue|cyan|green|yellow|orange|purple|pink|white)(?: colou?r)?)?", t, re.I).groups()
+        m = re.fullmatch(r"(highlight|spotlight|circle|underline)(?: (?:out|around))? (?!back\b)(.+)|(?:draw|put|make) (?:a |an )?(circle|box|line|arrow)(?: (?:around|on|over|under|below|at|to|towards|pointing (?:at|to)))+ (.+)|"
+                         r"(?:i )?(?:can'?t|cannot|can not|couldn'?t|am not able to) (?:find|see|spot|locate) (.+)|(?:show me )?where(?:'s| is| are)? (.+?)(?: is| are)?|(?:find|locate|show me) (.+?) on (?:my |the |this )?(?:screen|page|window)|(.+?) (?:kahan|kaha|kidhar) (?:hai|he|h)(?: .*)?", t, re.I)
+        if m:
+            verb, thing = (m.group(1) or m.group(3) or "").lower(), next(g for g in (m.group(2), m.group(4), m.group(5), m.group(6), m.group(7), m.group(8)) if g)
+            thing = re.sub(r"^(?:to me )?(?:where )?(?:is )?", "", re.sub(r"(?: (?:on|in) (?:my |the |this )?(?:screen|page|window))$", "", thing, flags=re.I), flags=re.I)
+            every = re.match(r"(?:all(?: of)?|every|each)(?: the)? ", thing, re.I); thing = re.sub(r"^(?:all(?: of)?|every|each)?\s*(?:the |my |a |an |word |words )*", "", thing, flags=re.I)
+            thing = re.sub(r"(?: (?:button|link|icon|tab|option|word|text|menu|is|are))+$", "", thing, flags=re.I).strip()
+            asked = bool(verb) or re.search(r"screen|page|window|button|link|icon|\btab\b|option|find|spot|locate|kahan|kaha|kidhar", low)
+            if thing and asked and not DESCRIBED.search(thing) and len(thing.split()) <= 6 and thing.lower() not in ("anything", "something", "everything", "text", "links", "buttons", "words", "mouse", "cursor", "mistakes", "errors"):
+                return {"kind": "highlight", "target": thing, "shape": {"highlight": "focus", "spotlight": "focus", "line": "underline", "": "focus"}.get(verb, verb), "color": (tint or "").lower() or None, "all": bool(every)}
+            if verb: return None                             # a description, not a name: the brain looks for it
+    t = re.sub(r"^(?:(?:can|could|will) you |please |just |now |then |okay |ok |yes |jarvis )+|(?: (?:please|for me|to me|now|right now|once|then))+$", "", re.sub(r"[.,!?]+", "", s), flags=re.I)
+    m = re.fullmatch(r"(double|right)?[ -]*(click|tap|press|hit|select|open)(?: on)? (?:that|it|this|there|here|(?:that|this|the same)(?: (?:one|button|link|icon|option|thing|menu|tab))|(?:the (?:one|thing|button|link) |what )(?:that )?you (?:just )?(?:showed|highlighted|marked|pointed|circled)(?: (?:me|at|to|out))*)", t, re.I) or \
+        re.fullmatch(r"(?:(double|right)[ -]*)?(?:us+|is+|usi|isi|wahan?|vahan?|yahan?)(?: (?:pe|par|per|ko|wale))* (click|tap)(?: (?:kar\w*|do|de|dena|na))*", t, re.I)
+    if m:                                                   # what was just pointed out; if nothing was, the brain works it out
+        w = (m.group(1) or "").lower(); return {"kind": "click_shown", "sure": m.group(2).lower() in ("click", "tap"), "button": "right" if w == "right" else "left", "clicks": 2 if w == "double" else 1}
+    if re.match(r"(?:double |right )?(?:click|tap)\b", t, re.I): s = t
+    m = re.fullmatch(r"(double|right|triple)?[ -]*(?:click|tap)(?: on)?(?: the| that)? (.+?)(?: button| link| icon)?(?: on (?:the |my )?screen)?", s, re.I)
+    if m and DESCRIBED.search(m.group(2)): return None              # a description, not a label: the brain finds it
+    if m and (m.group(1) or "").lower() != "triple":
+        w = (m.group(1) or "").lower()
+        return {"kind": "click", "target": m.group(2), "button": "right" if w == "right" else "left", "clicks": 2 if w == "double" else 1}
+    m = re.fullmatch(r"(?:where(?:'s| is)|find|point (?:at|to)|hover (?:over|on)|move (?:the cursor )?to|look for)(?: the)? (.+?)(?: on (?:my |the )?screen)?", s, re.I)
+    if m and DESCRIBED.search(m.group(1)): return None
+    if m and (re.match(r"point|hover|move", low) or re.search(r"screen$", low) or len(m.group(1).split()) <= 4):
+        return {"kind": "find", "target": m.group(1)}
+
+    # which AI does the thinking
+    if re.fullmatch(r"(?:which|what|kaun ?sa) (?:ai )?(?:brain|model|ai)(?: are you (?:using|on|running(?: on)?)| is (?:this|that|it|active|on)| use kar rahe ho| hai)?(?: right now| now)?", low): return {"kind": "brain", "op": "status"}
+    if re.fullmatch(r"(?:change|switch|swap)(?: to)?(?: the| your| another| a different)* (?:ai )?brains?|(?:use |try )?(?:another|the other|a different|the next) brain", low): return {"kind": "brain", "op": "next"}
+    m = re.fullmatch(r"turn (on|off) smart (?:model )?switching|turn smart (?:model )?switching (on|off)", low)
+    if m: return {"kind": "brain", "op": "smart", "on": "on" in m.groups()}
+    m = re.fullmatch(r"turn (on|off) auto(?:matic)?(?: brain)? switching|turn auto(?:matic)?(?: brain)? switching (on|off)", low)
+    if m: return {"kind": "brain", "op": "auto", "on": "on" in m.groups()}
+    m = re.fullmatch(r"turn (on|off) planning|turn planning (on|off)|(stop|start) planning", low)
+    if m: return {"kind": "brain", "op": "plan", "on": bool({"on", "start"} & set(m.groups()))}
+    m = re.fullmatch(r"(?:(?:i think |maybe )?(?:you|we) (?:should|can|could|need to|have to|must) |let'?s |(?:can|could) you |i want (?:you )?to )?(?:(?:please |just |now )*(?:use|switch|change|move|go back|shift|swap)(?: over)?(?: back)?(?: to| the| your| ai| brain)* )" + _BRAIN + r"(?: (?:app|ai|brain|model|as|the|your|now|instead|please|for thinking))*|" + _BRAIN.replace("(", "(", 1) + r" (?:use|laga|chala|kar)\w*(?: (?:karo|kar do|do|lo))?", low)
+    if m: return {"kind": "brain", "op": "use", "name": brain_name(m.group(1) or m.group(2))}
+
+    # how Jarvis talks and moves
+    m = re.fullmatch(r"(?:change|switch|try) (?:your |the )?(?:a )?(?:different |another )?voice(?: to (\w+))?|use (?:the )?(\w+) voice|(?:apni )?(?:awaaz|awaz) (?:badlo|change karo)", low)
+    if m: return {"kind": "set", "what": "voice", "name": m.group(1) or m.group(2) or ""}
+    m = re.fullmatch(r"(?:talk|speak) (?:a (?:bit|little) )?(faster|slower|quicker)", low)
+    if m: return {"kind": "set", "what": "rate", "delta": -25 if m.group(1) == "slower" else 25}
+    m = re.fullmatch(r"(?:set (?:your |the )?speed to |(?:move|work|go) (?:at )?)(fast|balanced|deliberate|normal|slow|slowly|slower|faster)(?: speed)?", low)
+    if m: return {"kind": "set", "what": "speed", "speed": {"fast": "fast", "faster": "fast", "balanced": "balanced", "normal": "balanced"}.get(m.group(1), "deliberate")}
+
+    # volume and media
+    low = re.sub(r"^(?:make|turn) (?:the |my )?(volume|sound) (?:a (?:bit|little) )?(lower|down|less|higher|up|louder|more)$", lambda m: m.group(1) + (" down" if m.group(2) in ("lower", "down", "less") else " up"), low)
+    if re.fullmatch(r"(?:turn (?:the )?|increase (?:the )?|raise (?:the )?)?(?:volume|sound)(?: (?:up|badhao|zyada karo))?|louder|turn it up|turn up the volume", low) and low not in ("volume", "sound"):
+        return {"kind": "volume", "delta": 15}
+    if re.fullmatch(r"(?:turn (?:the )?|decrease (?:the )?|reduce (?:the )?|lower (?:the )?)?(?:volume|sound) ?(?:down|kam karo|ghatao)?|quieter|turn it down|turn down the volume", low) and low not in ("volume", "sound"):
+        return {"kind": "volume", "delta": -15}
+    m = re.fullmatch(r"(?:set )?(?:the )?volume (?:to |at )?(\d{1,3})(?: percent| ?%)?", low)
+    if m:
+        return {"kind": "volume", "level": min(100, int(m.group(1)))}
+    if low in ("mute", "mute the volume", "mute volume", "mute the sound"): return {"kind": "volume", "mute": True}
+    if low in ("unmute", "unmute the volume", "unmute volume", "unmute the sound"): return {"kind": "volume", "mute": False}
+    m = re.fullmatch(r"(play|pause|resume|next|previous|skip)(?: (?:the )?(?:music|song|track|this song))?", low)
+    if m:
+        return {"kind": "media", "op": {"resume": "play", "skip": "next"}.get(m.group(1), m.group(1))}
+
+    # search
+    if TWO.search(s) and re.search(r"\b(?:search|google|youtube|look up|play|find)\b", low): return None        # more than one job: the brain plans it
+    if re.match(r"(?:search )?youtube (?:pe|par|पे|पर)\b", low): return None
+    m = re.fullmatch(r"(?:search (?:on )?youtube (?:for )?|youtube (?:search )?(?:for )?)(.+)|(?:search (?:for )?|find |play )(.+?) on youtube", s, re.I)
+    if m:
+        return {"kind": "url", "site": "youtube", "query": (m.group(1) or m.group(2)).strip()}
+    m = re.fullmatch(r"(?:search (?:for |about |up )?|look up |find )(.+?) (?:on|in) wikipedia(?: only)?|search wikipedia (?:for|about) (.+)", s, re.I)
+    if m: return {"kind": "url", "site": "wikipedia", "query": (m.group(1) or m.group(2)).strip()}
+    m = re.fullmatch(r"(?:search (?:on )?(?:google |the web )?(?:for )?|google (?:for )?|look up )(.+?)(?: on google)?", s, re.I)
+    if m and m.group(1).lower() not in ("chrome", "docs", "sheets", "slides", "drive"):
+        return {"kind": "url", "site": "google", "query": re.sub(r"^about ", "", m.group(1).strip(), flags=re.I), **({"said_google": True} if "google" in low else {})}
+
+    # close, open
+    m = re.fullmatch(r"(?:close|quit|exit|kill) (.+)|(.+?) (?:ko )?band (?:karo|kar do|kar)", s, re.I)
+    if m:
+        app = match_app(m.group(1) or m.group(2))
+        return {"kind": "close", "app": app} if app else None
+    m = re.fullmatch(r"(?:open|launch|start|switch to|go (?:back )?(?:to|on)|take me (?:back )?to|bring up|show(?: me)?)(?: up)? (.+?)(?: karo| kar do)?|(.+?) (?:ko )?(?:kholo|khol do|khol|open karo|open kar do|chalu karo|chalao)", s, re.I)
+    if m:
+        t = m.group(1) or m.group(2)
+        parts = re.split(r"\s+(?:and|aur)\s+(?:then\s+)?", t, maxsplit=1, flags=re.I)
+        first = _open_target(t) or _open_target(parts[0])
+        if first and len(parts) == 2 and not _open_target(t):
+            nxt = parse(parts[1])
+            return {"kind": "seq", "steps": [first, nxt]} if nxt else None
+        return first
+    return None
