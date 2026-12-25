@@ -3,16 +3,20 @@
 The sheet itself remembers what is done, so a stopped job simply carries on at the first row that isn't ticked. Nothing is ticked that wasn't seen to work.
 """
 from __future__ import annotations
-import csv, datetime, getpass, io, json, re, subprocess, threading, time, traceback, urllib.request
-from . import actions, browser, cua, hud, screen
+import collections, csv, datetime, getpass, io, json, re, subprocess, threading, time, traceback, urllib.request
+from . import actions, browser, cua, hud, overlay, record, screen
 from .config import CFG_DIR, write_atomic
 
-gate = lambda cancel: None          # waits while the user is asking for something else
+_turn = threading.local()            # .wait: set only on a running job's own thread, so that it, and nothing else, waits while the user is asking for something
+def gate(cancel): getattr(_turn, "wait", lambda c: None)(cancel)
 MOST, DAILY, STORE = 50, 30, CFG_DIR / "jobs.json"
 norm = screen.norm
 
 class Skip(Exception): "This row can't be done; go on with the next one."
 class Halt(Exception): "Stop the whole job and tell the user why."
+class Wrong(Halt):
+    """LinkedIn is signed in under another name than the sheet says. The user may know it is the same person."""
+    def __init__(self, me, account): self.me, self.account = me, account; super().__init__(f"LinkedIn here is signed in as {me}, but these rows are for {account}")
 
 def stored():
     try: d = json.loads(STORE.read_text()); return d if isinstance(d, dict) else {}
@@ -69,7 +73,7 @@ class Sheet:
         self.url, self.title, self.app = url, title, app; self.id = SHEET.search(url).group(1); m = re.search(r"[#?&]gid=(\d+)", url); self.gid = m.group(1) if m else "0"
     @classmethod
     def find(cls, cancel=None):
-        """The sheet in front, one in another tab, or the one used last time."""
+        """The sheet in front, one in another tab, or the one used last time. That one is opened in the browser in use now, not the one it was in before."""
         app = browser.default_browser(); p = page(app)
         if SHEET.search(p["url"]): return cls(p["url"], p["title"], app)
         for t in [c for c in p["controls"] if c["role"] in ("RadioButton", "Tab") and "Google Sheets" in c["text"]][:3]:
@@ -77,7 +81,7 @@ class Sheet:
             if got: return cls(q["url"], q["title"], app)
         old = stored().get("sheet")
         if not old: return None
-        s = cls(old["url"], old["title"], old.get("app") or app); s.show(cancel); return s
+        s = cls(old["url"], old["title"], app if browser.last else old.get("app") or app); s.show(cancel); return s
     def show(self, cancel):
         """Bring the sheet's tab to the front."""
         here = lambda p: self.id in p["url"]; p = page(self.app)
@@ -133,12 +137,20 @@ class Sheet:
             cua.pause(.6, cancel)
         raise Halt(f"I couldn't tick {cell}")
 
+TOOLS = re.compile(r"(?:undo|redo|paint format|bold|italic|insert (?:chart|link|comment)|(?:in|de)crease decimal places|borders|merge cells|format as (?:currency|per ?cent)|fill colou?r|text colou?r)\b", re.I)
+def editing(p):
+    """Whether the sheet shows its editing tools. Anyone with the link may be allowed to edit, so a "Sign in" link beside them means nothing."""
+    return sum(1 for c in p["controls"] if c["role"] in ("Button", "CheckBox", "PopUpButton", "MenuButton") and TOOLS.match(c["text"])) >= 3
+def access(app, cancel, patience=8):
+    """Wait until the page shows whether the sheet can be edited; '' if it can, else why not. The tools appear a moment after the sheet."""
+    got, p = until(lambda p: editing(p) or re.search(r"accounts\.google\.com", p["url"]) or viewing(p), app, cancel, patience); return locked(p)
+def viewing(p): return any(c["text"].strip().lower() in ("request edit access", "view only", "view-only", "comment only") for c in p["controls"] if c["role"] != "Cell")
 def locked(p):
-    """Why the sheet in this page can't be changed, or ''. Checked before a job starts, so nothing is sent that can't be ticked."""
+    """Why the sheet in this page can't be changed, or ''. Only clear signs count: when in doubt, the job tries."""
+    if editing(p) and not viewing(p): return ""
     if re.search(r"accounts\.google\.com", p["url"]): return "This profile isn't signed in to Google, so I can't open the sheet there."
     said = {c["text"].strip().lower() for c in p["controls"] if c["role"] in ("Button", "Link", "PopUpButton", "MenuButton", "StaticText") and len(c["text"]) < 40}
-    if "sign in" in said: return "This profile isn't signed in to Google, so I couldn't tick anything in the sheet."
-    if said & {"request edit access", "view only", "view-only", "comment only"}: return "This profile can only view the sheet, so I couldn't tick anything in it."
+    if viewing(p): return "The sheet is view-only in this profile" + (", which isn't signed in to Google." if "sign in" in said else ".")
     return ""
 
 def column(head, *wanted, avoid=r"$^"):
@@ -173,7 +185,11 @@ def refuse(p):
 
 class Connect:
     """What to do for one row. Returns 'sent' or 'already'."""
+    soon = staticmethod(lambda: None)                            # called once the request is on its way
     def __init__(self, sheet, account): self.sheet, self.account, self.checked = sheet, account, False
+    def same(self, me):
+        """Whether this LinkedIn name belongs to the account in the sheet: by its words, or because the user said so before."""
+        w = lambda t: set(re.findall(r"\w+", t.lower())); return bool(w(self.account) & w(me)) or norm((stored().get("accounts") or {}).get(self.account, "")) == norm(me)
     def __call__(self, row, cancel):
         app = self.sheet.app; e = browser.open_url(row["url"], app, cancel)
         if e: raise Halt(e)
@@ -184,20 +200,24 @@ class Connect:
         opened = False
         try:
             name, p = until(ready, app, cancel, 15, first=lambda t: re.search(r"LinkedIn|not found", t) and not t.startswith("LinkedIn")); opened = "linkedin.com" in p["url"]
+            if not name and opened and not WALL.search(p["url"]):          # a slow or half-loaded page: once more before giving up
+                keys(app, ["cmd", "r"], cancel); name, p = until(ready, app, cancel, 12)
             if not name: raise Skip("the profile didn't load")
             return self.send(row, name, p, cancel)
         finally:
             q = page(app)                                        # close only the tab that was opened here
             if "linkedin.com" in q["url"] and not cancel.is_set() and (opened or person(q["title"])) and not WALL.search(q["url"]) and not self.stopped(q):
-                keys(app, ["cmd", "w"], cancel); until(lambda z: z["url"] != q["url"], app, cancel, 2)
+                try: keys(app, ["cmd", "w"], cancel); until(lambda z: z["url"] != q["url"], app, cancel, 2)
+                except Skip: pass                                # a tab left open is no reason to forget what was done
     @staticmethod
     def stopped(p): return any(len(c["text"]) < 260 and LIMIT.search(c["text"]) for c in p["controls"])
     def send(self, row, name, p, cancel):
         app = self.sheet.app
         if not self.checked:                                     # never from the wrong account
-            me = next((m.group(1) for m in (re.match(r"(.+?) Me$", c["text"]) for c in p["controls"] if c["role"] == "Button") if m), "")
-            if me and self.account and not set(re.findall(r"\w+", self.account.lower())) & set(re.findall(r"\w+", me.lower())): raise Halt(f"LinkedIn is signed in as {me}, but these rows are for {self.account}")
-            self.checked = True
+            who = lambda q: next((m.group(1) for m in (re.match(r"(.+?) Me$", c["text"]) for c in q["controls"] if c["role"] == "Button") if m), ""); me = who(p)
+            if not me: me, p = until(who, app, cancel, 2.5)       # that button can come a moment after the rest
+            if me and self.account and not self.same(me): raise Wrong(me, self.account)
+            self.checked = bool(me)
         if row["name"] and not any(len(norm(w)) > 1 and norm(w) in norm(name) for w in row["name"].split()): raise Skip(f"the link opens {name} instead")
         if waiting(p, name): return "already"
         hit, more = invite(p, name), bar(p, name)[0]; menu = not hit
@@ -214,7 +234,7 @@ class Connect:
         got, p = until(asked, app, cancel, 6)
         if not got: raise Skip("LinkedIn's invitation window didn't open")
         if got != "sent":
-            press(got, cancel)
+            press(got, cancel); self.soon()
             def over(q):
                 refuse(q); return not any(c["role"] == "Button" and c["text"] == got["text"] for c in q["controls"]) and (bar(q, name)[0] or waiting(q, name)) and "closed"
             closed, p = until(over, app, cancel, 6)
@@ -258,43 +278,68 @@ def requests(sheet, count=None, account="", today_only=True, cancel=None, today=
         out.append({"row": n, "url": u, "name": " ".join(filter(None, (get(r, i) for i in names))), "link": link})
     return out[:min(want, MOST)], chosen, tick
 
+FINAL = re.compile(r"already connected|no longer exists|no Connect option|email address|opens .+ instead|is empty")          # trying again can't change these
+
 class Job:
     """Runs `each` for every row on its own thread. Waits while the user asks for something else; stop() ends it at once."""
     def __init__(self, sheet, rows, tick, each, label, busy, done):
         self.sheet, self.rows, self.tick, self.each, self.label, self.busy, self.done = sheet, rows, tick, each, label, busy, done
-        self.cancel = threading.Event(); self.count = {"sent": 0, "already": 0}; self.skipped, self.took = [], []; self.thread = threading.Thread(target=self._run, daemon=True); self.thread.start()
+        self.wrong, self.where, self.early = None, None, None; self.cancel = threading.Event(); self.count = {"sent": 0, "already": 0}; self.skipped, self.took = [], []; self.thread = threading.Thread(target=self._run, daemon=True); self.thread.start()
     def alive(self): return self.thread.is_alive() and not self.cancel.is_set()
     def stop(self): self.cancel.set()
     def progress(self): n = sum(self.count.values()); return f"{n} of {len(self.rows)} done" + (f", {len(self.skipped)} skipped" if self.skipped else "")
     def _wait(self, cancel=None):
         while self.busy(): cua.pause(.1, self.cancel)
+    def _peek(self, r):
+        """Read the row again while LinkedIn finishes, instead of afterwards."""
+        got = []; t = threading.Thread(target=lambda: got.append(self.sheet._fetch(f"A{r['row']}:AZ{r['row']}")), daemon=True); t.start(); self.early = (r["row"], t, got)
+    def _now(self, r):
+        e, self.early = self.early, None
+        if e and e[0] == r["row"]:
+            e[1].join(6)
+            if e[2] and e[2][0]: return e[2][0][0]
+        return self.sheet.rows(f"A{r['row']}:AZ{r['row']}", self.cancel)[0]
+    def _tick(self, r):
+        self.sheet.show(self.cancel); now = self._now(r)
+        if r.get("url") and r["link"] < len(now) and now[r["link"]].strip() != r["url"]:        # the sheet was sorted or changed meanwhile
+            r["row"] = next((n for n, x in enumerate(self.sheet.rows(cancel=self.cancel), 1) if r["link"] < len(x) and x[r["link"]].strip() == r["url"]), 0)
+            if not r["row"]: raise Halt("its row is gone from the sheet")
+        self.sheet.tick(r["row"], self.tick, self.cancel)
     def _run(self):
-        global gate
-        hud.bind(self.cancel); why, bad = "", 0; gate = self._wait
+        pace, good = overlay.pace, 0
+        hud.bind(self.cancel); why, bad = "", 0; _turn.wait = self._wait
         try:
-            for i, r in enumerate(self.rows, 1):
+            todo, again = collections.deque(self.rows), []; i = 0
+            while todo or again:
+                if not todo: todo.extend(again); again = None; bad = 0; print(f"job: going back to {len(todo)} skipped", flush=True)       # once more at the end; whoever got a request is only ticked
+                r = todo.popleft(); i += 1; second = again is None; again = again or ([] if not second else None)
                 self._wait()
                 if i > 1 and cua.tight(): cua.pause(1.2, self.cancel)            # the Mac is short of memory: let the closed page go before opening the next
-                hud.status("RUNNING", f"{i} of {len(self.rows)}: {r['name'] or 'row ' + str(r['row'])}", done=i - 1, total=len(self.rows), detail=self.label); t0 = time.monotonic()
+                overlay.pace = min(pace, .45) if good >= 3 else pace              # it is going well: stop taking its time
+                if hasattr(self.each, "soon"): self.each.soon = lambda r=r: self._peek(r)
+                hud.status("RUNNING", f"{min(i, len(self.rows))} of {len(self.rows)}: {r['name'] or 'row ' + str(r['row'])}", done=min(i, len(self.rows)) - 1, total=len(self.rows), detail=self.label); t0 = time.monotonic()
                 try: got = self.each(r, self.cancel); bad = 0
                 except (Skip, RuntimeError) as e:
-                    self.skipped.append((r, str(e))); bad += 1; print("job: row", r["row"], "skipped:", e, flush=True)
+                    self.skipped.append((r, str(e))); bad += 1; good = 0; print("job: row", r["row"], "skipped:", e, flush=True)
+                    if not FINAL.search(str(e)) and not second: self.skipped.pop(); again.append(r)
                     if re.search(r"already connected|no longer exists|no Connect option|email address", str(e)): store(skipped={**(stored().get("skipped") or {}), r["url"]: str(e)})      # it will be the same next time
-                    if bad >= 3 and not re.search(r"already connected|no Connect option|email address|no longer exists", str(e)): raise Halt(f"three in a row didn't work: {e}")
+                    if bad >= 3 and not FINAL.search(str(e)): self.skipped += [(x, "it didn't work this time") for x in again or []]; again = []; raise Halt(f"three in a row didn't work: {e}")
                     continue
-                self.count[got if got in self.count else "sent"] += 1
+                self.count[got if got in self.count else "sent"] += 1; good += 1
                 if self.tick is not None:
                     try:
-                        self.sheet.show(self.cancel); now = self.sheet.rows(f"A{r['row']}:AZ{r['row']}", self.cancel)[0]
-                        if r.get("url") and r["link"] < len(now) and now[r["link"]].strip() != r["url"]:        # the sheet was sorted or changed meanwhile
-                            r["row"] = next((n for n, x in enumerate(self.sheet.rows(cancel=self.cancel), 1) if r["link"] < len(x) and x[r["link"]].strip() == r["url"]), 0)
-                            if not r["row"]: raise Halt("its row is gone from the sheet")
-                        self.sheet.tick(r["row"], self.tick, self.cancel)
+                        try: self._tick(r)
+                        except (Halt, Skip) as e:                # once more: ticking looks first, so it can't untick
+                            print("job: ticking row", r["row"], "again:", e, flush=True); cua.pause(.6, self.cancel); self._tick(r)
                     except (Halt, Skip) as e: raise Halt(f"{r['name'] or 'the last one'} went through, but the sheet isn't ticked: {e}")
                 self.took.append(time.monotonic() - t0)
         except cua.Cancelled: return
+        except Wrong as e: why, self.wrong = str(e), (e.account, e.me)
         except Halt as e: why = str(e)
         except Exception: traceback.print_exc(); why = "something went wrong; the details are in the log"
+        finally:
+            overlay.pace = pace
+            if self.took or why: record.log.add(self.label, self.sheet.app, "job", why or self.progress(), not why, sum(self.took) / len(self.took) if self.took else 0, done=len(self.took), skipped=sorted({s for _, s in self.skipped})[:5])
         if self.cancel.is_set(): return
         self.cancel.set(); self.done(self.report(why))
         if self.took: print(f"job: {len(self.took)} rows, {sum(self.took) / len(self.took):.1f} s each", flush=True)

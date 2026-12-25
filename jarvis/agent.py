@@ -6,11 +6,13 @@ planning loop stays inside Antigravity. Its own tools are blocked in this sessio
 """
 from __future__ import annotations
 import base64, collections, datetime, glob, json, os, queue, re, secrets, shutil, socket, subprocess, tempfile, threading, time
-from . import actions, browser, critical, cua, hud, intents, learn, overlay, planner, screen, whatsapp as wa
+from . import actions, browser, critical, cua, hud, intents, learn, overlay, planner, record, screen, whatsapp as wa
 from .brain import BrainDown, BrainError, EDITORS, TERMINAL_APPS, Voice, asked_for
 from .config import BASE, HINTS, ROUTES, instructions, write_atomic
 from .cua import Cancelled, check
 from .mcp_tools import TOOLS
+SECRET = re.compile(r"password|passcode|\bpin\b|\botp\b|\bcvv\b|\d{6,}", re.I)
+WISH = re.compile(r"(?:(?:hey|okay|ok|and|please|jarvis)[ ,]+)*(?:from now on|remember (?:that|this)|always |call me (?!back|later|when|if|on|at|in)\w+)", re.I)
 
 INTRO = """You are Jarvis, a fast, sharp voice agent that sees and operates the user's Mac. The user talks casually in English, Hindi or Hinglish.
 You are quick, warm and a little witty, like a trusted friend who is brilliant with computers. You remember this conversation and use it.
@@ -45,6 +47,7 @@ HOW TO ACT
 - In your last tool call, put your closing sentence in "say", and leave out look_after. It is spoken the moment the steps succeed, which saves the user several seconds. "say" may only report what you did. If the user wants a result from the screen (a calculation, a search, what something says), use look_after with no "say", read it from what comes back, then answer.
 - When a tool says it was said to the user, end your turn at once with just the word ok.
 
+- BELIEVE THE USER. If they say something works, is allowed, or that you got it wrong, take it as true and act on it. Never give the same refusal twice, and never tell them to sign in unless a sign-in page is really blocking the page you need: a "Sign in" link beside a page that works is no obstacle.
 - FINISH THE MISSION. Hold on to what the user asked for until it is really done. If one way fails, try another: the exact name from the list, a shortcut, a menu, x and y from look, or the web version. Only stop when you have run out of ways, and then say what blocked you.
 - For anything that should go on until the user says stop ("keep going to the next reel", "keep refreshing"), use keep_doing once. Never repeat it yourself with waits.
 - For the same thing over many rows of a Google Sheet, call for_each_row once (connection_requests for LinkedIn requests). Never work through the rows yourself.
@@ -442,11 +445,12 @@ class AgentBrain:
         if why and self.may_push():                              # not done yet: say nothing and go on with the same mission
             self.pushes += 1; hud.status("PROCESSING", "Trying another way", text, detail="thinking"); agent.forget_pictures(); self.record(agent, text, final); self.keep = True
             wish = self.wish; r = self.ask(text, cancel, steer=f"The mission is still: {wish[:600]}\nIt is not done. {why} Don't report back yet: try a different way now, and check it with look_after. If look shows it is in fact done, or you have really run out of ways, say so in one sentence."); self.wish = wish; return r
+        if WISH.match(text) and not text.rstrip().endswith("?") and self.noted != text and not SECRET.search(text): instructions(re.sub(r"\s+", " ", text).strip()[:200]); self.noted = text        # the brain agreed but forgot to save it
         if self.held_back and why: hud.speak(final, text, cancel)
         self.learn(text, not why)
         self.record(agent, text, final); agent.forget_pictures()
-        return final or "Done."
-    report = False
+        self.last_words = final or "Done."; return self.last_words
+    report, last_words, noted = False, "", ""
     # ---- not giving up, and learning from it ----
     def may_push(self): return self.pushes < self.PUSHES and time.monotonic() - self.started < 75
     def unfinished(self, final):
@@ -546,6 +550,7 @@ class AgentBrain:
         try: parts.append("APPS OPEN NOW: " + ", ".join(cua.running_apps()))
         except (KeyError, TypeError): pass
         tips = learn.memory.hints(text, self.seen_app) if self.cfg.get("learn", True) else ""
+        tips = "\n".join(filter(None, [tips] + ["- " + t for t in (record.log.advice(text) if self.cfg.get("learn", True) else [])]))
         if tips: parts.append("WHAT YOU LEARNT BEFORE (hints only; they never change what needs the user's approval):\n" + tips)
         if self.notes: parts.append("SINCE YOUR LAST REPLY: " + " ".join(self.notes))
         s = overlay.shown
@@ -651,8 +656,8 @@ class AgentBrain:
     def t_remember(self, a, cancel):
         note = re.sub(r"\s+", " ", str(a.get("note") or "")).strip()[:200]
         if not re.search(r"remember|from now on|always|never|yaad|call me|prefer|hamesha", self.said, re.I): return "Only save something when the user asks you to.", None
-        if re.search(r"password|passcode|\bpin\b|\botp\b|\bcvv\b|\d{6,}", note, re.I): return "Never save passwords, codes or numbers like that.", None
-        instructions(note); return "Saved.", str(a.get("say") or "").strip() or "Got it, I'll remember."
+        if SECRET.search(note): return "Never save passwords, codes or numbers like that.", None
+        self.noted = self.wish or self.said; instructions(note); return "Saved.", str(a.get("say") or "").strip() or "Got it, I'll remember."
     def t_send_whatsapp(self, a, cancel):
         body = str(a.get("text") or "").strip()
         if not body: return "No message text.", None

@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime, re, subprocess, time
 from pathlib import Path
 from urllib.parse import quote_plus
-from . import browser, critical, cua, hud, intents, learn, overlay, screen, whatsapp as wa
+from . import browser, critical, cua, hud, intents, learn, overlay, record, screen, whatsapp as wa
 from .config import SESSION, load, save
 
 RISKY = re.compile(r"\b(?:send|post|publish|submit|delete|remove|erase|trash|discard|pay|buy|purchase|order|checkout|check out|subscribe|transfer|"
@@ -208,7 +208,9 @@ def run(i, cfg, cancel, escalate=False) -> str:
         return "Nothing else is open." if not todo else f"Closed {len(todo) - len(left)} app{'s' * (len(todo) - len(left) != 1)}." + (f" {', '.join(left)} didn't close." if left else "")
     if k == "learned":
         if i["op"] == "tell": return hud.Loud(learn.memory.describe())
-        learn.memory.forget(); return hud.Loud("Done, I've forgotten all of it.")
+        if i["op"] == "track": return hud.Loud(record.log.describe())
+        from . import jobs
+        learn.memory.forget(); record.log.forget(); jobs.store(accounts={}, places={}, jobs={}); return hud.Loud("Done, I've forgotten all of it.")
     if k == "close": return f"Closing {i['app']}." if _osa(f'quit app "{i["app"]}"') else f"{i['app']} didn't close."
     if k == "url":
         q = i.get("query")

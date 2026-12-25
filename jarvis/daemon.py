@@ -1,7 +1,7 @@
 """Watches the inbox every 20 ms and feeds one cancellable worker."""
 from __future__ import annotations
 import json, os, re, signal, subprocess, threading, time, traceback
-from . import actions, brain, brains, browser, critical, cua, ears, hands, hud, intents, jobs, mission, overlay, screen, whatsapp
+from . import actions, brain, brains, browser, critical, cua, ears, hands, hud, intents, jobs, learn, mission, overlay, planner, record, screen, whatsapp
 from .config import BASE, INBOX, HINTS, load, save, save_llm, write_atomic
 
 class Inbox:
@@ -46,8 +46,10 @@ class Early:
             text = re.sub(r"^(?:(?:and|then|aur|phir)\b\s*)+", "", " ".join(ws[n:]), flags=re.I)
         return text
 
+BLAME = re.compile(r"\b(?:mistakes?|why did you|you didn'?t|you did not|i (?:already )?told you|i said|not what i|i didn'?t ask|what are you (?:doing|opening))\b", re.I)
+
 class Jarvis:
-    def __init__(self): self.cancel, self.thread, self.brain, self.sig, self.last_ask, self.quit = None, None, None, None, 0, threading.Event(); self.signing = None; self.by_voice = False; self.held = self.now = None; self.early, self.solo, self.over = None, "", False; self.repeat = None; self.latest = ("", 0.0); self.moved, self.moving = (-1e9, ""), ""
+    def __init__(self): self.cancel, self.thread, self.brain, self.sig, self.last_ask, self.quit = None, None, None, None, 0, threading.Event(); self.signing = None; self.by_voice = False; self.held = self.now = None; self.early, self.solo, self.over = None, "", False; self.repeat = None; self.latest = ("", 0.0); self.moved, self.moving = (-1e9, ""), ""; self.spot, self.refused, self.doubt, self.mine = (-1e9, None), ("", -1e9), None, ""
     def get_brain(self, cfg):
         name = cfg["llm"]["provider"]; same = isinstance(getattr(self.brain, "p", None), brains.Brains) and name in brains.MAKE
         sig = json.dumps({k: v for k, v in cfg["llm"].items() if k not in ("provider", "auto_switch", "planner") or name not in brains.MAKE}, sort_keys=True)
@@ -113,38 +115,80 @@ class Jarvis:
             hit = next((x for x in screen.controls() if x["text"] == name), None); return bool(hit) and actions.click_at(hit, "left", 1, c).startswith("Clicked")
         self.keep_doing("Next reel", tick, max(1, every) if every else mission.REEL_SECONDS); return "Okay, going through them until you say stop."
     def talking(self): return bool(actions.pending.kind or self.held or self.busy() or hud.speaking() or time.monotonic() < getattr(self.brain, "hold", 0))
-    def run_job(self, sheet, rows, tick, each, label):
+    def or_brain(self, text, c, job):
+        """Do a job; if Jarvis can't by itself, the brain takes over instead of giving up."""
+        try: return job()
+        except actions.Unsure as e:
+            b = self.get_brain(load())
+            if b is None or not hasattr(b, "notes"): return hud.Loud(str(e)[:160])
+            b.notes.append(str(e)); b.ask(text, c); self.last_ask = time.monotonic(); return ""
+    def no(self, why):
+        """Refuse something, but never the same way twice: the second time, the brain has to look for itself and find another way."""
+        old, at = self.refused; self.refused = (ears.norm(why), time.monotonic())
+        if old == ears.norm(why) and time.monotonic() - at < 600: raise actions.Unsure(f"Jarvis's own check already told the user “{why}”, and they asked again, so the check may be wrong. Don't repeat it. Call look, see what is really on the screen, and get the job done another way; if something truly blocks it, say exactly what you see.")
+        return hud.Loud(why)
+    def finished(self, why, args):
+        """A job has ended. If it stopped over the name on LinkedIn, ask once; the answer is remembered."""
+        j = self.repeat; w = getattr(j, "wrong", None); due = getattr(self.brain, "due", [])
+        if w: self.doubt = (time.monotonic() + 600, *w, args); due.append(hud.Loud(f"LinkedIn here is signed in as {w[1]}, and these rows are for {w[0]}. Should I carry on with this one?")); return
+        if isinstance(j, jobs.Job) and sum(j.count.values()) and isinstance(j.each, jobs.Connect) and j.each.account and j.where: jobs.store(places={**(jobs.stored().get("places") or {}), j.each.account: j.where})
+        due.append(hud.Loud(why))
+    def place(self, app):
+        """(browser, profile) of its front window."""
+        try: pid, wid, _ = cua.window(app); return [app, browser.showing(pid, wid)[0] if wid else ""]
+        except Exception: return [app, ""]
+    def home(self, sheet, who, c):
+        """If this window is known to be another account's, go to the one where this account's requests were sent before."""
+        ps = jobs.stored().get("places") or {}; want = ps.get(who)
+        if not want or time.monotonic() - self.moved[0] < 900: return sheet
+        same = lambda a, b: a[0] == b[0] and bool(a[1]) and (a[1] == b[1] or b[1].startswith(a[1] + " (")); here = self.place(sheet.app)
+        if same(here, want) or not any(same(here, v) for k, v in ps.items() if k != who): return sheet
+        ok, _, b = browser.switch_profile(want[1], want[0], c)
+        if not ok: return sheet
+        self.moved = (time.monotonic(), want[1]); s = jobs.Sheet(sheet.url, sheet.title, b); s.show(c); return s
+    def go_row(self, c, row):
+        """Select a row of the open sheet, and remember it: "start sending" then means from there."""
+        p = jobs.page(browser.default_browser())
+        if not jobs.SHEET.search(p["url"]): raise actions.Unsure()
+        s = jobs.Sheet.find(c); s.go(f"A{row}", c); self.spot = (time.monotonic(), row); return f"Row {row}."
+    def run_job(self, sheet, rows, tick, each, label, args=()):
         """Hand a list of rows to a worker that needs no brain. 'Stop' ends it; anything else only makes it wait."""
         self.stop_repeat(); jobs.store(sheet={"url": sheet.url, "title": sheet.title, "app": sheet.app}); print(f"job: {label}, {len(rows)} rows from row {rows[0]['row']}", flush=True)
-        self.repeat = jobs.Job(sheet, rows, tick, each, label, self.talking, lambda why: getattr(self.brain, "due", []).append(hud.Loud(why)))
+        self.repeat = jobs.Job(sheet, rows, tick, each, label, self.talking, lambda why: self.finished(why, args)); self.repeat.where = self.place(sheet.app)
     def move(self, c, i):
         """Open the sheet in use in another Chrome profile and, if asked, carry on with the requests from there."""
         hud.status("RUNNING", "Finding the sheet", detail="sheet"); s = jobs.Sheet.find(c)
         if not s: raise actions.Unsure("no sheet is open to take along; find it first.")
-        ok, msg, b = browser.switch_profile("", s.app, c, said=i["text"])
+        ok, msg, b = browser.switch_profile("", i.get("browser") or s.app, c, said=i["text"])
         if not ok: raise actions.Unsure(msg)
         name = msg[len("Switched to "):].rstrip("."); self.moved = (time.monotonic(), name)
         if not jobs.SHEET.search(jobs.page(b)["url"] or "") or s.id not in jobs.page(b)["url"]:
             e = browser.open_url(s.url, b, c)
             if e: return hud.Loud(e)
-        got, p = jobs.until(lambda q: s.id in q["url"] and len(q["controls"]) > 8 or "accounts.google.com" in q["url"], b, c, 15); why = jobs.locked(p)
-        if why: return hud.Loud(why)
+        got, p = jobs.until(lambda q: s.id in q["url"] and len(q["controls"]) > 8 or "accounts.google.com" in q["url"], b, c, 15); why = jobs.access(b, c) if got else jobs.locked(p)
+        if why: return self.no(why)
         if not got: return hud.Loud(f"I'm in {name}, but the sheet didn't load.")
         jobs.store(sheet={"url": s.url, "title": s.title, "app": b})
         return self.connect(c, None, i["account"], False, i["row"], name) if i["again"] else f"The sheet is open in {name}."
     def connect(self, c, count=None, account="", today=False, start=None, hint=None):
         """LinkedIn requests for the rows that are due in the sheet."""
         if self.repeat and self.repeat.alive() and isinstance(self.repeat, jobs.Job): return f"Already on it: {self.repeat.progress()}."
+        if start: self.spot = (time.monotonic(), start)
+        near = not start and time.monotonic() - self.spot[0] < 1500
+        if near: start = self.spot[1]                         # the row the user sent it to a moment ago
         hud.status("RUNNING", "Reading the sheet", detail="sheet"); sheet = jobs.Sheet.find(c)
         if not sheet: raise actions.Unsure("no Google Sheet with the leads is open. Open it, then call connection_requests.")
         try:
-            why = jobs.locked(sheet.show(c))
-            if why: return hud.Loud(why)
+            sheet.show(c); why = jobs.access(sheet.app, c)
+            if why: return self.no(why)
             rows, who, tick = jobs.requests(sheet, count, account, today, c, start=start, hint=hint)
-        except (jobs.Halt, jobs.Skip) as e: return hud.Loud(str(e))
+            if near and not rows: start = None; rows, who, tick = jobs.requests(sheet, count, account, today, c, hint=hint)
+            if rows and who: sheet = self.home(sheet, who, c)
+        except (jobs.Halt, jobs.Skip) as e: return self.no(str(e))
         if who: jobs.store(account=who)
         if not rows: return hud.Loud("There are no more requests due today" + (f" for {who}." if who else "."))
-        self.run_job(sheet, rows, tick, jobs.Connect(sheet, who), "connection requests"); return f"Sending {len(rows)} request{'s' * (len(rows) > 1)}" + (f" from {who}." if who else ".")
+        self.run_job(sheet, rows, tick, jobs.Connect(sheet, who), "connection requests", (count, who, today, start)); self.refused = ("", -1e9)
+        return f"Sending {len(rows)} request{'s' * (len(rows) > 1)}" + (f" from {who}" if who else "") + (f", starting at row {rows[0]['row']}." if start else ".")
     def for_each(self, c, plan, step):
         """The same steps for every matching row of the open sheet."""
         sheet = jobs.Sheet.find(c)
@@ -178,17 +222,26 @@ class Jarvis:
         same = intents.same_again(text)
         if same and time.monotonic() - self.moved[0] < 600:   # "then do the same": the job, in the profile just opened
             if self.moving and self.busy(): text = self.moving + " " + text
-            else: return self.start(text, lambda c: self.connect(c, None, "", False, same["row"], self.moved[1]))
+            else: return self.start(text, lambda c: self.or_brain(text, c, lambda: self.connect(c, None, "", False, same["row"], self.moved[1])))
         elif same and self.moving and self.busy(): text = self.moving + " " + text
         self.moving = ""
+        if self.doubt and not actions.pending.kind:           # "It's her account": remember that, and go on
+            until, who, me, args = self.doubt; said = intents.agrees(text) if time.monotonic() < until else None
+            if said or time.monotonic() >= until: self.doubt = None
+            if said == "yes":
+                jobs.store(accounts={**(jobs.stored().get("accounts") or {}), who: me}); self.moved = (time.monotonic(), self.moved[1]); return self.start(text, lambda c: self.or_brain(text, c, lambda: self.connect(c, *args)))
+            if said == "no": return self.start(text, lambda c: hud.Loud(f"Okay, I'll leave it. Switch to {who}'s profile and tell me to continue."))
         cfg = load(); intent = intents.parse(text); p = actions.pending
+        if cfg.get("learn", True):
+            slip = record.log.react(text, bool(planner.complaint(text) or BLAME.search(text)))
+            if slip: learn.memory.trouble(slip["said"], slip["app"], f"Jarvis answered: {slip['result']}. The user then said: {slip.get('then', '')}")
         waiting = p.kind if time.monotonic() < p.until else None
         if waiting == "confirm" and self.over and intents.is_yes(text) and (GRAVE.match(p.data[0]) or set(ears.norm(w) for w in text.split()) <= set(ears.norm(w) for w in hud._said["text"].split())): return           # its own question had these words, so this may be its echo
         if waiting == "confirm":
             said_ = intents.answer(text, p.data[0], "" if GRAVE.match(p.data[0]) else str(item.get("alt") or ""))
             if said_ == "echo" and not typed: return          # only its own question, heard back
             if said_ and said_ != "echo" and said_ != intents._plain(text).lower(): text = said_; intent = intents.parse(text)
-        if waiting != "body" and intent and intent["kind"] in ("free", "connect", "sheet", "move"):
+        if waiting != "body" and intent and intent["kind"] in ("free", "connect", "sheet", "move", "row"):
             p.clear(); self.now = None
             def quick(c):
                 if intent["kind"] == "free":
@@ -197,13 +250,15 @@ class Jarvis:
                 try:
                     if intent["kind"] == "connect": return self.connect(c, intent["count"], intent["account"], intent["today"], intent.get("row"))
                     if intent["kind"] == "move": return self.move(c, intent)
+                    if intent["kind"] == "row": return self.go_row(c, intent["row"])
                     s = jobs.Sheet.find(c)
                     if not s: raise actions.Unsure("no sheet is known yet; look for it in the browser's tabs.")
                     return "Here's the sheet."
                 except (jobs.Halt, jobs.Skip) as e: return hud.Loud(str(e))
                 except actions.Unsure as e:
                     if b_ is None or not hasattr(b_, "notes"): return "Open the sheet first."
-                    b_.notes.append(str(e)); b_.ask(text, c); self.last_ask = time.monotonic(); return ""
+                    if str(e): b_.notes.append(str(e))
+                    b_.ask(text, c); self.last_ask = time.monotonic(); return ""
             try: b_ = self.get_brain(cfg)
             except brain.BrainError: b_ = None
             self.start(text, quick); self.moving = text if intent["kind"] == "move" else ""; return
@@ -294,7 +349,9 @@ class Jarvis:
         if not self.solo: self.over = bool(hud.lately(.5))
         self.solo = "" if kind == "final" else text
         if hasattr(b, "glance") and not self.busy(): b.glance()
-        said = hud.lately()
+        if hud.lately(): self.mine = hud.lately()                 # Jarvis was speaking during this sentence, even if it ends only later
+        said = self.mine
+        if kind == "final": self.mine = ""
         if kind == "final" and actions.pending.kind == "confirm" and said and not intents.is_yes(text):          # its own question and the answer, heard as one sentence
             q = actions.pending.data[0]; got = intents.answer(text, q, "" if GRAVE.match(q) else alt)
             if got in ("yes", "no"): self.over = False; return {**item, "text": got, "partial": False}
@@ -328,7 +385,9 @@ class Jarvis:
         if (b.cfg["brain_needs_name"] and not intents.addressed(text)) or intents.parse(text) or intents.is_stop(text): return
         b.think_ahead(text)
     def start(self, text, job, said=(), quiet=False):
-        self.interrupt(); self.now = None; c = self.cancel = threading.Event()
+        self.interrupt(); self.now = None; c = self.cancel = threading.Event(); began = time.monotonic(); calls = getattr(self.brain, "started", None)
+        def note(shown, ok, app=""):
+            if text and not isinstance(shown, hud.Quiet) and load().get("learn", True): record.log.add(text, app, "brain" if getattr(self.brain, "started", None) != calls else "built-in", shown, ok, time.monotonic() - began)
         def work():
             hud.bind(c, text); screen.heard = text
             try:
@@ -336,12 +395,13 @@ class Jarvis:
                 msg = job(c)
                 if msg and (actions.pending.kind or hud.loud(msg, text, load().get("talk"))): hud.speak(msg, text, c)
                 if said and said[-1] is None: hud.status("LISTENING", "Listening", ""); return
-                shown = msg or (said[-1] if said else "")
+                shown = msg or (said[-1] if said else "") or (getattr(self.brain, "last_words", "") if getattr(self.brain, "started", None) != calls else "")
+                if msg != text: note(shown or "Done", not hud.trouble(str(shown)), cua.front_app().get("name", ""))
                 if text: print(time.strftime("%H:%M:%S"), text[:100], "->", str(shown or "done")[:140], flush=True)
                 hud.status("NEEDS YOU" if actions.pending.kind else "DONE", shown or "Done", text, shown, 1, 1)
             except cua.Cancelled: pass
-            except (whatsapp.Stop, brain.BrainError, RuntimeError) as e: self.fail(text, str(e), c)
-            except Exception: traceback.print_exc(); self.fail(text, "Something went wrong. The details are in the log.", c)
+            except (whatsapp.Stop, brain.BrainError, RuntimeError) as e: note(str(e), False); self.fail(text, str(e), c)
+            except Exception: traceback.print_exc(); note("Something went wrong.", False); self.fail(text, "Something went wrong. The details are in the log.", c)
         self.thread = threading.Thread(target=work, daemon=True); self.thread.start()
     def fail(self, text, msg, c):
         try: hud.speak(msg, text, c); hud.status("NEEDS YOU", msg, text, msg)

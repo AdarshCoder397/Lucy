@@ -9,7 +9,7 @@ import json, os, re, threading, time
 from . import intents
 from .config import CFG_DIR
 
-_FILL = re.compile(r"\b(?:jarvis|please|can you|could you|will you|i want you to|for me|bro|buddy|yaar|bhai|just|now|okay|ok|the|a|an|my|um+|uh+)\b", re.I)
+_FILL = re.compile(r"\b(?:(?:now )?what i (?:want|need)(?: you)? to do(?: is)?|i told you to|go ahead and|bitch|fuck(?:ing)?|dude|dawg|damn|hey|so|then|jarvis|please|can you|could you|will you|i want you to|for me|bro|buddy|yaar|bhai|just|now|okay|ok|the|a|an|my|um+|uh+)\b", re.I)
 # the meaning depends on the moment, so the same steps would be wrong another time
 _MOMENT = re.compile(r"\b(?:this|that|these|those|it|its|them|him|her|here|there|again|another|other|else|more|same|latest|newest|recent|first|second|third|last|random|today|tomorrow|tonight|yesterday|undo|instead|also|too|back|continue|"
                      r"yeh|ye|woh|wo|isko|usko|ise|use|phir|aur|kal|aaj|\d{1,2}(?::\d\d)? ?(?:am|pm))\b", re.I)

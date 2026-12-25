@@ -55,13 +55,13 @@ _DEV = [("व्हाट्सएप", "whatsapp"), ("व्हाट्सऐ�
         ("बढ़ाओ", "badhao"), ("कम", "kam"), ("टाइम", "time"), ("समय", "time"), ("क्या", "kya"), ("कितने बजे", "kitne baje"),
         ("बैटरी", "battery"), ("जार्विस", "jarvis"), ("हाँ", "haan"), ("हां", "haan"), ("नहीं", "nahi"), ("भेजो", "bhejo"), ("भेज दो", "bhej do")]
 
-_LEAD = (r"^(?:okay|ok|alright|hey|hi|hello|yo|jarvis|buddy|bro|bhai|yaar|yar|bandha|please|so|now|well|listen|just|like|uh+|um+|hmm+|and|"
+_LEAD = (r"^(?:(?:now )?what i (?:want|need)(?: you)? to do(?: is| and)?(?: just)?|okay|ok|alright|hey|hi|hello|yo|jarvis|buddy|bro|bhai|yaar|yar|bandha|please|so|now|well|listen|just|like|uh+|um+|hmm+|and|"
          r"right(?:\s+right)*\s+now|go ahead(?:\s+and)?|"
          r"(?:can|could|would|will) you(?: please)?|(?:i|we) (?:want|need|would like|'d like) (?:you )?to|i wanna|how are you|let'?s|"
          r"zara|suno|acha|accha|mera|meri|mere)(?=[\s,]|$)[\s,]*")
 _DIVERT = (r"^(?:no[\s,]+wait|wait[\s,]+wait|wait[\s,]+no|wait|hold on|instead|actually|change of plans?|forget (?:that|it)|never\s?mind|scratch that|"
            r"stop and|no no|nahi|arre)(?=[\s,]|$)[\s,]*")
-_TAIL = r"[\s,]+(?:right now|right|now|please|buddy|bro|yaar|yar|bhai|man|okay|ok|thanks|thank you|instead|jarvis|na|zara|for me)$"
+_TAIL = r"[\s,]+(?:bitch|dude|dawg|right now|right|now|please|buddy|bro|yaar|yar|bhai|man|okay|ok|thanks|thank you|instead|jarvis|na|zara|for me)$"
 STOP = re.compile(r"(?:please )?(?:stop|cancel|abort|wait|hold on|pause|ruko|ruk jao|ruk ja|bas|band karo|rehne do|chhodo|chodo|never ?mind|forget it)"
                   r"(?: (?:that|it|this|now|please|buddy|bro|jarvis|yaar|bhai|everything|karo))*", re.I)
 YES = re.compile(r"(?:yes|yeah|yep|yup|sure|ok(?:ay)?|haan?|ha|confirm|confirmed|do it|go ahead|send|send it|bhej do|bhejo|kar do|theek hai|correct)"
@@ -126,30 +126,42 @@ _TIMES = {"five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "fort
 def connecting(raw):
     """'start sending the connection requests from my sheet, 30 today from the Asha account' -> the job, or None."""
     row, low = _row(_plain(raw).lower())
-    if not re.search(r"\b(?:connection|connect|linked ?in|linkin)\b.*\b(?:requests?|invit\w*)\b|\b(?:requests?|invit\w*)\b.*\b(?:linked ?in|linkin|leads|connection)\b", low): return None
+    if not re.search(r"\bsend(?:ing)? (?:out )?(?:the |more |these |those |\d+ )*connections\b|\b(?:connection|connect|linked ?in|linkin)\b.*\b(?:requests?|invit\w*)\b|\b(?:requests?|invit\w*)\b.*\b(?:linked ?in|linkin|leads|connection)\b", low): return None
     if not re.search(r"\b(?:send(?:ing)?|start|continue|resume|keep|carry on|bhej\w*|do)\b", low) or re.search(r"\b(?:don'?t|do not|how|why|did|have you|stop|cancel|accept\w*|withdraw|mat|nahi|latest lead|message)\b(?!.*\b(?:start|now) (?:sending|start))", low): return None
-    if not re.search(r"\b(?:requests|invites|invitations|sheet|leads|each|every|one by one|all|today'?s?|\d+|" + "|".join(_TIMES) + r")\b", low): return None
-    n = re.findall(r"\b(\d{1,3}|" + "|".join(_TIMES) + r")\b(?= (?:\w+ ){0,3}?(?:requests?|connections?|invit\w*|leads|profiles|people))", low); a = re.findall(r"\b(?:from|using|with|for) (?:the |my )?(\w+)(?:'?s)? (?:linked ?in )?account\b", low)
-    return {"kind": "connect", "count": (_TIMES.get(n[-1]) or int(n[-1])) if n else None, "account": a[-1] if a and a[-1] not in ("my", "this", "same", "some", "linkedin", "that") else "", "today": bool(re.search(r"\b(?:today|aaj)\b", low)), **({"row": row} if row else {})}
+    if not re.search(r"\b(?:connections|requests|invites|invitations|sheet|leads|each|every|one by one|all|today'?s?|\d+|" + "|".join(_TIMES) + r")\b", low): return None
+    n = re.findall(r"\b(\d{1,3}|" + "|".join(_TIMES) + r")\b(?= (?:\w+ ){0,3}?(?:requests?|connections?|invit\w*|leads|profiles|people))", low); a = re.findall(r"\b(?:from|using|with|for|it'?s|it is|that'?s|on|under|as) (?:the |my )?(\w+?)(?:'?s)? (?:linked ?in )?account\b", low)
+    return {"kind": "connect", "count": (_TIMES.get(n[-1]) or int(n[-1])) if n else None, "account": a[-1] if a and a[-1] not in ("my", "this", "same", "some", "linkedin", "that", "the", "her", "his", "their", "your", "our", "wrong", "right", "correct", "other", "another", "different", "sending", "an", "one", "google", "new") else "", "today": bool(re.search(r"\b(?:today|aaj)\b", low)), **({"row": row} if row else {})}
 
 def _row(low):
     """(row number or None, the sentence without it): 'from the 5 7 2 row' -> 572."""
-    low = re.sub(r"\b\d(?: \d\b)+", lambda m: m.group(0).replace(" ", ""), low); m = re.search(r"\brow (?:number |no )?(?:is )?(\d{1,5})\b|\b(\d{1,5})(?:st|nd|rd|th)? row\b", low)
+    low = re.sub(r"\b\d(?: \d\b)+", lambda m: m.group(0).replace(" ", ""), low); m = re.search(r"\b(?:row (?:number |no )?|(?:road|roll|raw|roe|wrong|rho|rope) (?:number|no) )(?:is )?(\d{1,5})\b|\b(\d{1,5})(?:st|nd|rd|th)? row\b", low)          # "row" is often heard as "road"
     return (int(m.group(1) or m.group(2)), low[:m.start()] + " " + low[m.end():]) if m else (None, low)
 
-AGAIN = r"(?:do|start|repeat|continue|carry on|keep)(?: doing)?(?: with)? the same(?: things?| work| task| job)?|same thing|wahi (?:kaam )?(?:karo|kar do)|send(?:ing)? (?:out )?(?:the |more |those )*(?:linked ?in |connection )*(?:requests|invit\w+)"
+AGAIN = r"(?:do|start|repeat|continue|carry on|keep)(?: doing)?(?: with)? the same(?: things?| work| task| job)?|same thing|wahi (?:kaam )?(?:karo|kar do)|send(?:ing)? (?:out )?(?:the |more |those )*(?:linked ?in |connection )*(?:requests|connections|invit\w+)"
 def same_again(raw):
     """'then do the same from row 572' -> {'row': 572}, or None if that isn't all it says."""
     row, low = _row(_plain(raw).lower())
     return {"row": row} if re.fullmatch(rf"(?:(?:and|then|aur|now|please|bro|jarvis|okay|ok|phir) )*(?:{AGAIN})(?: (?:again|there|here|now|please|in|on|for|from|with|it|this|that|the|one|profile|account|sheet|too|as|well|onwards?|starting))*", re.sub(r"\s+", " ", low).strip()) else None
 
+def to_row(raw):
+    """'go to the row number 632' -> 632, if that is all it says."""
+    row, low = _row(_plain(clean(raw)).lower())
+    return row if row and re.fullmatch(r"(?:(?:go|jump|move|scroll|take|me|back|down|up|over|to|on|the|and|now|i|want|you|please|straight|directly|in|sheet|this) ?)+", re.sub(r"\s+", " ", low).strip() + " ") and re.search(r"\b(?:go|jump|move|scroll|take)\b", low) else None
+
+def agrees(raw):
+    """The answer to "is this really the right account?": 'yes', 'no' or None if it is about something else."""
+    low = _plain(raw).lower()
+    if is_no(raw) or re.search(r"\b(?:not|isn'?t|wrong|no|nahi|don'?t|different)\b", low): return "no" if is_no(raw) or re.search(r"\b(?:wrong|not (?:the |her |his |their |my )?(?:right|same|account|her|his|him))\b", low) else None
+    if is_yes(raw) or re.match(r"(?:yes|yeah|yep|haan)\b", low) or re.search(r"\b(?:it'?s|its|that'?s|this is|it is|that is|they'?re|she'?s|he'?s)\b(?: \w+){0,3}? (?:her|his|their|my|hers|theirs|mine|right|same|correct|fine|okay|ok)\b", low) or re.match(r"(?:just )?(?:continue|carry on|go on|keep going|go ahead|same person|chalu rakho|haan)\b", low): return "yes"
+    return None
+
 def moving(raw):
     """'copy the sheet link and open it in the X profile, then do the same from row 572' -> the job, or None."""
     row, low = _row(_plain(raw).lower())
     if not re.search(r"\b(?:sheet|spreadsheet)\b", low) or not re.search(r"(?<!linkedin )\bprofile\b", low) or not re.search(r"\b(?:open|paste|pay|switch|change|kholo|khol|go to)\b", low): return None
-    if re.search(r"\b(?:untitled|new sheet|blank|another|each|every|don'?t|why|how|did)\b", low): return None
+    if re.search(r"\b(?:close|quit|band|untitled|new sheet|blank|another|each|every|don'?t|why|how|did)\b", low): return None
     who = [a for a in re.findall(r"\b(\w+)(?:'?s)? sending account\b|\bsending account (?:is |as )?(\w+)", low)]; who = next((x for t in who for x in t if x), "")
-    return {"kind": "move", "text": raw, "row": row, "again": bool(re.search(rf"\b(?:{AGAIN})\b", low)), "account": "" if who in ("the", "my", "same", "their", "a") else who}
+    return {"kind": "move", "browser": "Brave Browser" if re.search(r"\bbrave\b", low) else "Google Chrome" if re.search(r"\bchrome\b", low) else None, "text": raw, "row": row, "again": bool(re.search(rf"\b(?:{AGAIN})\b", low)), "account": "" if who in ("the", "my", "same", "their", "a") else who}
 
 def diverts(raw): return bool(re.match(_DIVERT, _plain(raw), re.I))
 def is_no(raw): return bool(NO.fullmatch(_plain(raw))) or is_stop(raw)
@@ -224,6 +236,8 @@ def parse(raw):
     if re.fullmatch(r"(?:always |please )?ask me (?:first|before (?:you )?(?:do|click|send)(?:ing)? (?:anything|everything|connection requests|requests))", plain): return {"kind": "free", "on": False}
     job = moving(raw) or connecting(raw)
     if job: return job
+    if to_row(raw): return {"kind": "row", "row": to_row(raw)}
+    if re.fullmatch(r"(?:show |tell |give )?(?:me )?(?:what (?:all )?(?:have|did) you (?:do|done|get done)(?: for me)?(?: today| so far)*|(?:your |the )?(?:track record|activity|report|stats)(?: for today| today)?|how (?:are|have) you (?:doing|been doing|done)(?: today| so far)+|what (?:did you get|have you got(?:ten)?|did you do) wrong(?: today)?)", low): return {"kind": "learned", "op": "track"}
     if re.fullmatch(r"(?:open|show|go to|kholo)(?: me)? (?:my |the |that )?(?:leads? |outreach |google |linkedin )*(?:spread ?)?sheets?(?: again| kholo)?", low) and "google sheets" not in low: return {"kind": "sheet"}
     if not low:
         return {"kind": "hello"} if re.search(r"\b(?:hi|hello|hey|yo|jarvis)\b", plain) else None

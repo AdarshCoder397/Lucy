@@ -3,14 +3,18 @@ from __future__ import annotations
 import difflib, re, subprocess, time
 from .cua import fast, front_app, window, pause, check, refused
 
+last = ""              # the browser used most recently, for when another app is in front
 def default_browser():
-    return "Brave Browser" if "brave" in front_app().get("name", "").lower() else "Google Chrome"
+    global last
+    f = front_app().get("name", "").lower(); last = "Brave Browser" if "brave" in f else "Google Chrome" if "chrome" in f else last
+    return last or "Google Chrome"
 
 def open_url(url, browser=None, cancel=None):
     browser = browser or default_browser()
     check(cancel)
     r = subprocess.run(["/usr/bin/open", "-a", browser, url], capture_output=True, text=True)
-    return "" if r.returncode == 0 else f"I couldn't open {browser}."
+    if r.returncode: return f"I couldn't open {browser}."
+    global last; last = browser; return ""
 
 def menu_items(res):
     """The driver lists a menu's items when asked for one that does not exist."""
@@ -130,6 +134,6 @@ def switch_profile(asked, browser=None, cancel=None, said=""):
         r = fast.call("invoke_menu", pid=pid, window_id=wid, path=["Profiles", name])
         if refused(r): return False, f"{browser} refused to switch profile: {refused(r)[:120]}", browser
         cur = arrived(name, before, browser, cancel)
-        if not cur: print("profile:", asked[:60], "->", name, flush=True); return True, f"Switched to {name}.", browser
+        if not cur: globals()["last"] = browser; print("profile:", asked[:60], "->", name, flush=True); return True, f"Switched to {name}.", browser
         pid, wid, _w = window(browser)
     return False, f"I chose {name}, but {browser} still shows {cur}.", browser
