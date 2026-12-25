@@ -130,13 +130,14 @@ Pick Claude in the orb's menu or say "use Claude". If it isn't signed in, its si
 ## Learning, long jobs and several screens
 
 - **Learning.** Jarvis remembers the exact steps that did a request, and does the same request from memory next time, without waiting for an AI. It also notes what didn't work in an app and what did, and in quiet moments the stronger model turns failed requests into short tips. Everything is in `~/.jarvis/learned.json` on this Mac, but tips that fit a request are sent to your AI brain with it. Requests about messages, passwords, payments and deleting are never stored. Say "what have you learned" or "forget everything you learned", or set `"learn": false` in the config.
+- **Track record.** Every request, how it was done, how long it took and whether it went right is kept in `~/.jarvis/activity.jsonl` on this Mac. If you complain or have to ask again, that request counts as wrong, and your AI brain is told what went wrong next time. Words about messages, passwords and payments are not kept. Ask "what have you done today" or "what did you get wrong today". "Forget everything you learned" clears it.
 - **Staying on the job.** If a way fails, Jarvis tries up to two more before it says it couldn't. A quick question such as the time doesn't end a running job.
 - **Until you say stop.** "Keep scrolling reels until I tell you to stop" runs without the AI, and waits while you ask for something else.
 - **Cursor.** Jarvis has its own blue cursor on every screen. Buttons and links are pressed directly; your mouse is borrowed for a moment only where a real click is needed, then put back.
 
 ## Repetitive jobs
 
-With a Google Sheet open, say "send today's connection requests" or "send 5 connection requests". Jarvis reads the sheet, opens each profile, sends the request, checks that it went out, ticks the row and goes on, without using the AI for each row. It needs a LinkedIn link column and a "Request sent?" checkbox. It stops at once at a LinkedIn limit or security check, when LinkedIn is signed in as someone else, or when you say "stop"; next time it carries on at the first unticked row. LinkedIn's rules don't allow automation and it can restrict accounts, so use it sparingly.
+With a Google Sheet open, say "send today's connection requests" or "send 5 connection requests". Jarvis reads the sheet, opens each profile, sends the request, checks that it went out, ticks the row and goes on, without using the AI for each row. It needs a LinkedIn link column and a "Request sent?" checkbox. It stops at once at a LinkedIn limit or security check, or when you say "stop"; next time it carries on at the first unticked row. LinkedIn's rules don't allow automation and it can restrict accounts, so use it sparingly.
 
 For other jobs over a sheet, describe the job once; Jarvis works out the steps, remembers them in `~/.jarvis/jobs.json`, and starts without the AI next time.
 
@@ -146,6 +147,8 @@ Jarvis asks before messages, payments, deleting, and posting or installing somet
 
 Say "open the Sam media 00 profile", "switch the account to Nadir", or spell it: "S A M media 0 0". Jarvis uses the Profiles menu at the top of the screen, goes by your own words, and checks that the right window came to the front.
 
-- "Copy the sheet link and open it in the X profile" takes the sheet along. Add "then do the same from row 572" to carry on with the requests there. If you don't name a row or an account, it asks which account to send from. It won't start in a profile that can't edit the sheet.
+- "Copy the sheet link and open it in the X profile" takes the sheet along. Add "then do the same from row 572" to carry on with the requests there. If you don't name a row or an account, it asks which account to send from. It works in any profile that can edit the sheet, signed in to Google or not, in Chrome or Brave.
+- "Go to row 632", then "start sending connections": it starts at that row.
+- If LinkedIn is signed in under a different name than the sheet says, it asks once and remembers your answer. It also remembers which profile each account's requests were sent from.
 - "File > Export as PDF" and other menu bar items work in any app.
 
