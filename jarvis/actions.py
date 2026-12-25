@@ -228,7 +228,8 @@ def run(i, cfg, cancel, escalate=False) -> str:
         nxt = intents.parse(i["then"]) if ok and i.get("then") else None
         if nxt:
             if nxt["kind"] == "url": nxt["browser"] = b
-            msg += " " + run(nxt, cfg, cancel)
+            try: msg += " " + run(nxt, cfg, cancel)
+            except Unsure as e: raise Unsure(f"already done: {msg} Don't do that again. Still to do: {i['then']}. {e}")
         return msg
     if k == "wa":
         try: chat = wa.open_chat(i["contact"], cancel)
@@ -256,7 +257,7 @@ def run(i, cfg, cancel, escalate=False) -> str:
     if k == "volume": return volume(i)
     if k == "media": return media(i["op"])
     if k == "screenshot": return screenshot(cancel)
-    raise ValueError(k)
+    raise Unsure(f"Jarvis has no built-in way to do the “{k}” part of this from here.")
 
 def answer_pending(text, cfg, cancel):
     """Handle a reply to an open question. Returns the sentence to speak, or None if there was none."""

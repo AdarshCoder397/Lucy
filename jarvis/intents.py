@@ -125,16 +125,35 @@ def frees(raw):
 _TIMES = {"five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50}
 def connecting(raw):
     """'start sending the connection requests from my sheet, 30 today from the Asha account' -> the job, or None."""
-    row, low = _row(_plain(raw).lower())
-    if not re.search(r"\bsend(?:ing)? (?:out )?(?:the |more |these |those |\d+ )*connections\b|\b(?:connection|connect|linked ?in|linkin)\b.*\b(?:requests?|invit\w*)\b|\b(?:requests?|invit\w*)\b.*\b(?:linked ?in|linkin|leads|connection)\b", low): return None
+    row, low = _row(_plain(raw).lower()); going = bool(row or re.search(r"\b(?:start|continue|resume|keep|carry on)\b", low))
+    if re.search(r"\b(?:close|quit|open|switch|change)\b.{0,70}\b(?:brave|chrome)\b.{0,40}\bprofiles?\b|\b(?:close|quit|switch|change)\b.{0,40}\bprofiles?\b", low): return None          # there is more to do than the requests
+    if not re.search(r"\bsend(?:ing)? (?:out )?(?:the |more |these |those |\d+ )*connections" + "?" * going + r"\b|\b(?:connection|connect|linked ?in|linkin)\b.*\b(?:requests?|invit\w*)\b|\b(?:requests?|invit\w*)\b.*\b(?:linked ?in|linkin|leads|connection)\b", low): return None
     if not re.search(r"\b(?:send(?:ing)?|start|continue|resume|keep|carry on|bhej\w*|do)\b", low) or re.search(r"\b(?:don'?t|do not|how|why|did|have you|stop|cancel|accept\w*|withdraw|mat|nahi|latest lead|message)\b(?!.*\b(?:start|now) (?:sending|start))", low): return None
-    if not re.search(r"\b(?:connections|requests|invites|invitations|sheet|leads|each|every|one by one|all|today'?s?|\d+|" + "|".join(_TIMES) + r")\b", low): return None
-    n = re.findall(r"\b(\d{1,3}|" + "|".join(_TIMES) + r")\b(?= (?:\w+ ){0,3}?(?:requests?|connections?|invit\w*|leads|profiles|people))", low); a = re.findall(r"\b(?:from|using|with|for|it'?s|it is|that'?s|on|under|as) (?:the |my )?(\w+?)(?:'?s)? (?:linked ?in )?account\b", low)
+    if not going and not re.search(r"\b(?:connections|requests|invites|invitations|sheet|leads|each|every|one by one|all|today'?s?|\d+|" + "|".join(_TIMES) + r")\b", low): return None
+    n = re.findall(r"(?<!till )(?<!until )(?<!upto )(?<!up to )\b(\d{1,3}|" + "|".join(_TIMES) + r")\b(?= (?:\w+ ){0,3}?(?:requests?|connections?|invit\w*|leads|profiles|people))", low); a = re.findall(r"\b(?:from|using|with|for|it'?s|it is|that'?s|on|under|as) (?:the |my )?(\w+?)(?:'?s)? (?:linked ?in )?account\b", low)
     return {"kind": "connect", "count": (_TIMES.get(n[-1]) or int(n[-1])) if n else None, "account": a[-1] if a and a[-1] not in ("my", "this", "same", "some", "linkedin", "that", "the", "her", "his", "their", "your", "our", "wrong", "right", "correct", "other", "another", "different", "sending", "an", "one", "google", "new") else "", "today": bool(re.search(r"\b(?:today|aaj)\b", low)), **({"row": row} if row else {})}
+
+_ONES = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split())}; _ONES.update(oh=0)
+_TENS = {w: 10 * i for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
+_NUM = "|".join([*_ONES, *_TENS, "hundred"])
+def _said_number(m):
+    """'six ninety two', 'six nine two' and 'six hundred and ninety two' -> 692. A lone 'six' may be half a number, so it stays a word."""
+    out, ws = "", [w for w in m.group(0).split() if w != "and"]
+    if len(ws) < 2: return m.group(0)
+    for i, w in enumerate(ws):
+        if w == "hundred": out += "" if i + 1 < len(ws) else "00"; out += "0" if ws[i + 1:i + 2] and len(ws[i + 1:]) == 1 and ws[i + 1] in _ONES and _ONES[ws[i + 1]] < 10 else ""
+        elif w in _TENS: out += str(_TENS[w])
+        else: out = out[:-1] + str(_ONES[w]) if i and ws[i - 1] in _TENS and 0 < _ONES[w] < 10 else out + str(_ONES[w])
+    return out
+_ROWS = r"(?:road|role|roll|raw|roe|rule|wrong|rho|rope)"
+UNHEARD = re.compile(rf"\b(?:row|{_ROWS}) (?:number|no)(?: is)?$", re.I)          # the number itself is still to come
+def names_row(raw): return bool(re.search(rf"\b(?:row|{_ROWS}) (?:number|no)\b", _plain(raw), re.I))
+def digits(raw): return set(re.findall(r"\d+", _row(_plain(raw).lower())[1])) | {str(_row(_plain(raw).lower())[0])}
 
 def _row(low):
     """(row number or None, the sentence without it): 'from the 5 7 2 row' -> 572."""
-    low = re.sub(r"\b\d(?: \d\b)+", lambda m: m.group(0).replace(" ", ""), low); m = re.search(r"\b(?:row (?:number |no )?|(?:road|roll|raw|roe|wrong|rho|rope) (?:number|no) )(?:is )?(\d{1,5})\b|\b(\d{1,5})(?:st|nd|rd|th)? row\b", low)          # "row" is often heard as "road"
+    low = re.sub(rf"\b(?:{_NUM})(?: (?:and )?(?:{_NUM}))*\b", _said_number, low)
+    low = re.sub(r"\b\d(?: \d\b)+", lambda m: m.group(0).replace(" ", ""), low); m = re.search(r"\b(?:row (?:number |no )?|(?:road|role|roll|raw|roe|rule|wrong|rho|rope) (?:number|no) )(?:is )?(\d{1,5})\b|\b(\d{1,5})(?:st|nd|rd|th)? row\b", low)          # "row" is often heard as "road"
     return (int(m.group(1) or m.group(2)), low[:m.start()] + " " + low[m.end():]) if m else (None, low)
 
 AGAIN = r"(?:do|start|repeat|continue|carry on|keep)(?: doing)?(?: with)? the same(?: things?| work| task| job)?|same thing|wahi (?:kaam )?(?:karo|kar do)|send(?:ing)? (?:out )?(?:the |more |those )*(?:linked ?in |connection )*(?:requests|connections|invit\w+)"
@@ -157,11 +176,11 @@ def agrees(raw):
 
 def moving(raw):
     """'copy the sheet link and open it in the X profile, then do the same from row 572' -> the job, or None."""
-    row, low = _row(_plain(raw).lower())
-    if not re.search(r"\b(?:sheet|spreadsheet)\b", low) or not re.search(r"(?<!linkedin )\bprofile\b", low) or not re.search(r"\b(?:open|paste|pay|switch|change|kholo|khol|go to)\b", low): return None
+    row, low = _row(_plain(raw).lower()); work = re.search(rf"\b(?:{AGAIN})\b|\bsend(?:ing)? (?:out )?(?:the |more |those )*(?:linked ?in |connection )*(?:requests?|connections?|invit\w+)\b", low)
+    if not (work or re.search(r"\b(?:sheet|spreadsheet)\b", low)) or not re.search(r"(?<!linkedin )\bprofile\b", low) or not re.search(r"\b(?:open|paste|pay|switch|change|kholo|khol|go to)\b", low): return None
     if re.search(r"\b(?:close|quit|band|untitled|new sheet|blank|another|each|every|don'?t|why|how|did)\b", low): return None
     who = [a for a in re.findall(r"\b(\w+)(?:'?s)? sending account\b|\bsending account (?:is |as )?(\w+)", low)]; who = next((x for t in who for x in t if x), "")
-    return {"kind": "move", "browser": "Brave Browser" if re.search(r"\bbrave\b", low) else "Google Chrome" if re.search(r"\bchrome\b", low) else None, "text": raw, "row": row, "again": bool(re.search(rf"\b(?:{AGAIN})\b", low)), "account": "" if who in ("the", "my", "same", "their", "a") else who}
+    return {"kind": "move", "browser": "Brave Browser" if re.search(r"\bbrave\b", low) else "Google Chrome" if re.search(r"\bchrome\b", low) else None, "text": raw, "row": row, "again": bool(work), "account": "" if who in ("the", "my", "same", "their", "a") else who}
 
 def diverts(raw): return bool(re.match(_DIVERT, _plain(raw), re.I))
 def is_no(raw): return bool(NO.fullmatch(_plain(raw))) or is_stop(raw)
@@ -212,6 +231,7 @@ def _profile(s):
     if not re.search(r"\bprofile\b", s, re.I) or re.search(r"\blinked ?in profile\b|\b(?:sheet|spreadsheet|tab|document|file|link|video)\b(?=.*\bprofile\b)", s, re.I):
         return None
     if re.search(r"\b(?:youtube|gmail|website|site|page|search|look for|play|write|type|send|message|check (?!it|that))\b(?=.*\bprofile\b)", s, re.I): return None          # more than a switch: the brain does all of it
+    if re.search(r"\b(?:close|quit|band)\b", s, re.I): return None          # nothing of it may be dropped
     whole = s; b = "Brave Browser" if re.search(r"\bbrave\b", s, re.I) else "Google Chrome" if re.search(r"\bchrome\b", s, re.I) else None
     then = ""
     m = re.match(r"(.*?\bprofile\b.*?)\s+(?:and|aur)\s+(?:then\s+)?(.+)$", s, re.I)

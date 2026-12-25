@@ -340,6 +340,7 @@ class AgentBrain:
     def ask(self, text, cancel, ambient=False, steer="") -> str:
         """Returns the final sentence, already spoken. '' means it was not meant for Jarvis."""
         if not ambient: hud.status("PROCESSING", "Thinking…", text, detail="thinking")
+        self.last_words = ""
         g, self.guess = self.guess, None
         if not (steer or self.keep or ambient):
             if self.last_wish: (learn.memory.blame if planner.complaint(text) or intents.is_no(text) or re.match(r"(?:no|nahi|undo|not that|wrong)\b", text.strip(), re.I) else learn.memory.trust)(self.last_wish); self.last_wish = ""
@@ -695,7 +696,10 @@ class AgentBrain:
         except (TypeError, ValueError): row = None
         try: n = int(a["count"]) if a.get("count") else None
         except (TypeError, ValueError): n = None
-        try: return "", self.connect(cancel, n, str(a.get("account") or ""), False, row)
+        words = " ".join([self.wish, self.said, str(self.alt or ""), *(x.split("\nYou: ")[0] for x in self.log[-4:])]); who = str(a.get("account") or "")
+        if row and str(row) not in intents.digits(words) | set(re.findall(r"\d+", words)): row = None          # a row or account nobody mentioned is a guess
+        if who and not any(screen.score(who, w) >= .7 for w in re.findall(r"\w+", words)): who = ""
+        try: return "", self.connect(cancel, n, who, False, row)
         except actions.Unsure as e: return "NOT STARTED: " + str(e), None
     def job_step(self, wish):
         """Carry out one step of a job for the user's words `wish`, whatever else has been asked since."""

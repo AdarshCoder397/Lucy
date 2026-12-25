@@ -3,7 +3,7 @@
 The sheet itself remembers what is done, so a stopped job simply carries on at the first row that isn't ticked. Nothing is ticked that wasn't seen to work.
 """
 from __future__ import annotations
-import collections, csv, datetime, getpass, io, json, re, subprocess, threading, time, traceback, urllib.request
+import collections, csv, datetime, difflib, getpass, io, json, re, subprocess, threading, time, traceback, urllib.request
 from . import actions, browser, cua, hud, overlay, record, screen
 from .config import CFG_DIR, write_atomic
 
@@ -15,8 +15,8 @@ norm = screen.norm
 class Skip(Exception): "This row can't be done; go on with the next one."
 class Halt(Exception): "Stop the whole job and tell the user why."
 class Wrong(Halt):
-    """LinkedIn is signed in under another name than the sheet says. The user may know it is the same person."""
-    def __init__(self, me, account): self.me, self.account = me, account; super().__init__(f"LinkedIn here is signed in as {me}, but these rows are for {account}")
+    """LinkedIn is signed in as somebody else than these rows are for; `other` is whose account it is, if the sheet has them."""
+    def __init__(self, me, account, other=""): self.me, self.account, self.other = me, account, other; super().__init__(f"LinkedIn here is signed in as {me}, but these rows are for {account}")
 
 def stored():
     try: d = json.loads(STORE.read_text()); return d if isinstance(d, dict) else {}
@@ -62,7 +62,17 @@ def keys(app, ks, cancel):
 
 # ---- the sheet ----
 SHEET = re.compile(r"docs\.google\.com/spreadsheets/(?:u/\d+/)?d/([\w-]{20,})")
-CELL = re.compile(r"[A-Z]{1,3}\d+(?::[A-Z]{1,3}\d+)?$")
+CELL = re.compile(r"[A-Z]{1,3}\d+(?::[A-Z]{1,3}\d+)?$|\d+:\d+$|[A-Z]{1,3}:[A-Z]{1,3}$")          # also "692:692", a whole row, and "G:G"
+def spelt_like(a, b):
+    """The same first name in another spelling: Katarina, Katharina."""
+    a, b = norm(a), norm(b); return a == b or min(len(a), len(b)) >= 5 and difflib.SequenceMatcher(None, a, b).ratio() > .81
+def named(t):
+    """A name as people have them. LinkedIn shows a placeholder such as {:memberName} until the page is ready."""
+    t = t.strip(); return t if re.fullmatch(r"[^\W\d_][^{}\[\]<>:;%$\d]*", t) and not re.fullmatch(r"(?:member|user|first|last|full)\s?name", t, re.I) else ""
+def aliases(account):
+    a = (stored().get("accounts") or {}).get(account) or []; return [x for x in ([a] if isinstance(a, str) else a) if named(x)]
+def learn_name(account, me):
+    if named(me) and norm(me) not in map(norm, aliases(account)): store(accounts={**(stored().get("accounts") or {}), account: aliases(account) + [me]})
 def letter(i):
     s = ""; i += 1
     while i: i, r = divmod(i - 1, 26); s = chr(65 + r) + s
@@ -186,10 +196,18 @@ def refuse(p):
 class Connect:
     """What to do for one row. Returns 'sent' or 'already'."""
     soon = staticmethod(lambda: None)                            # called once the request is on its way
-    def __init__(self, sheet, account): self.sheet, self.account, self.checked = sheet, account, False
+    def __init__(self, sheet, account, trust=False): self.sheet, self.account, self.checked, self.blank = sheet, account, trust, 0
     def same(self, me):
-        """Whether this LinkedIn name belongs to the account in the sheet: by its words, or because the user said so before."""
-        w = lambda t: set(re.findall(r"\w+", t.lower())); return bool(w(self.account) & w(me)) or norm((stored().get("accounts") or {}).get(self.account, "")) == norm(me)
+        """Whether this LinkedIn name belongs to the account in the sheet."""
+        return self.is_of(self.account, me)
+    @staticmethod
+    def is_of(account, me): return norm(me) in map(norm, aliases(account)) or any(spelt_like(a, b) for a in account.split() for b in me.split() if len(a) > 2)
+    def check(self, me):
+        """Never from the wrong account, and never a question about it: a name that belongs to another account in the sheet is wrong, a new one is learnt."""
+        if not self.account or self.same(me): return
+        other = next((a for a in getattr(self.sheet, "accounts", []) if a != self.account and self.is_of(a, me)), "")
+        if other or aliases(self.account): raise Wrong(me, self.account, other)
+        print(f"job: {self.account}'s LinkedIn is {me}", flush=True); learn_name(self.account, me)
     def __call__(self, row, cancel):
         app = self.sheet.app; e = browser.open_url(row["url"], app, cancel)
         if e: raise Halt(e)
@@ -214,10 +232,10 @@ class Connect:
     def send(self, row, name, p, cancel):
         app = self.sheet.app
         if not self.checked:                                     # never from the wrong account
-            who = lambda q: next((m.group(1) for m in (re.match(r"(.+?) Me$", c["text"]) for c in q["controls"] if c["role"] == "Button") if m), ""); me = who(p)
-            if not me: me, p = until(who, app, cancel, 2.5)       # that button can come a moment after the rest
-            if me and self.account and not self.same(me): raise Wrong(me, self.account)
-            self.checked = bool(me)
+            who = lambda q: next((named(m.group(1)) for m in (re.match(r"(.+?) Me$", c["text"]) for c in q["controls"] if c["role"] == "Button") if m and named(m.group(1))), ""); me = who(p)
+            if not me and self.blank < 2:                        # that button, or the name in it, can come a moment after the rest
+                me, q = until(who, app, cancel, 4); p = q if person(q["title"]) == name else p; self.blank += not me
+            if me: self.check(me); self.checked = True
         if row["name"] and not any(len(norm(w)) > 1 and norm(w) in norm(name) for w in row["name"].split()): raise Skip(f"the link opens {name} instead")
         if waiting(p, name): return "already"
         hit, more = invite(p, name), bar(p, name)[0]; menu = not hit
@@ -262,9 +280,9 @@ def requests(sheet, count=None, account="", today_only=True, cancel=None, today=
     who, nxt, plan, at = column(head, r"sending account", r"^account", r"^sender"), column(head, r"next action", r"^status"), column(head, r"planned"), column(head, r"requested at", r"sent (?:at|on)")
     names = [column(head, r"^first"), column(head, r"^last"), column(head, r"^(?:full )?name")]; get = lambda r, i: r[i].strip() if i is not None and i < len(r) else ""
     if who is not None:
-        have = sorted({get(r, who) for r in t[1:]} - {""}); pick = lambda w: next((a for a in have if w and (norm(a) == norm(w) or len(norm(w)) > 3 and screen.score(w, a) >= .75)), "")
+        have = sorted({get(r, who) for r in t[1:]} - {""}); sheet.accounts = have; pick = lambda w: next((a for a in have if w and (norm(a) == norm(w) or len(norm(w)) > 3 and screen.score(w, a) >= .75)), "")
         if not account and start and start <= len(t): account = get(t[start - 1], who)          # "from row 572": that row says who sends
-        if not account and hint is not None: account = next((a for a in have if norm(a) in norm(hint)), "") or (have[0] if len(have) == 1 else "")          # another profile was opened for this, so last time's account is no guide
+        if not account and hint is not None: account = next((a for a in have if norm(a) in norm(hint) or any(spelt_like(a, w) for w in re.findall(r"\w+", hint))), "") or (have[0] if len(have) == 1 else "")          # another profile was opened for this, so last time's account is no guide
         chosen = pick(account) if account else "" if hint is not None else pick(stored().get("account", "")) or next((a for a in have if len(a) > 2 and a.lower() in getpass.getuser().lower()), "") or (have[0] if len(have) == 1 else "")
         if not chosen: raise Halt((f"There is no account called {account} in this sheet." if account else "Which account should I send from?") + f" It has {', '.join(have[:6])}.")
     else: chosen = account
@@ -328,13 +346,15 @@ class Job:
                 self.count[got if got in self.count else "sent"] += 1; good += 1
                 if self.tick is not None:
                     try:
-                        try: self._tick(r)
-                        except (Halt, Skip) as e:                # once more: ticking looks first, so it can't untick
-                            print("job: ticking row", r["row"], "again:", e, flush=True); cua.pause(.6, self.cancel); self._tick(r)
+                        for left in (2, 1, 0):                   # ticking looks first, so trying again can't untick
+                            try: self._tick(r); break
+                            except (Halt, Skip) as e:
+                                if not left: raise
+                                print("job: ticking row", r["row"], "again:", e, flush=True); cua.pause(.6, self.cancel)
                     except (Halt, Skip) as e: raise Halt(f"{r['name'] or 'the last one'} went through, but the sheet isn't ticked: {e}")
                 self.took.append(time.monotonic() - t0)
         except cua.Cancelled: return
-        except Wrong as e: why, self.wrong = str(e), (e.account, e.me)
+        except Wrong as e: why, self.wrong = str(e), (e.account, e.me, e.other)
         except Halt as e: why = str(e)
         except Exception: traceback.print_exc(); why = "something went wrong; the details are in the log"
         finally:
