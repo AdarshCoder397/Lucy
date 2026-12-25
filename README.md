@@ -134,3 +134,10 @@ Pick Claude in the orb's menu or say "use Claude". If it isn't signed in, its si
 - **Until you say stop.** "Keep scrolling reels until I tell you to stop" runs without the AI, and waits while you ask for something else.
 - **Cursor.** Jarvis has its own blue cursor on every screen. Buttons and links are pressed directly; your mouse is borrowed for a moment only where a real click is needed, then put back.
 
+## Repetitive jobs
+
+With a Google Sheet open, say "send today's connection requests" or "send 5 connection requests". Jarvis reads the sheet, opens each profile, sends the request, checks that it went out, ticks the row and goes on, without using the AI for each row. It needs a LinkedIn link column and a "Request sent?" checkbox. It stops at once at a LinkedIn limit or security check, when LinkedIn is signed in as someone else, or when you say "stop"; next time it carries on at the first unticked row. LinkedIn's rules don't allow automation and it can restrict accounts, so use it sparingly.
+
+For other jobs over a sheet, describe the job once; Jarvis works out the steps, remembers them in `~/.jarvis/jobs.json`, and starts without the AI next time.
+
+Jarvis asks before messages, payments, deleting, and posting or installing something you didn't ask for. Say "ask me first" to be asked before connection requests too.
