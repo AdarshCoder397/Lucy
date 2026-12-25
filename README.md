@@ -149,6 +149,6 @@ Say "open the Sam media 00 profile", "switch the account to Nadir", or spell it:
 
 - "Copy the sheet link and open it in the X profile" takes the sheet along. Add "then do the same from row 572" to carry on with the requests there. If you don't name a row or an account, it asks which account to send from. It works in any profile that can edit the sheet, signed in to Google or not, in Chrome or Brave.
 - "Go to row 632", then "start sending connections": it starts at that row.
-- If LinkedIn is signed in under a different name than the sheet says, it asks once and remembers your answer. It also remembers which profile each account's requests were sent from.
+- It never asks whose LinkedIn it is. Another spelling of the account's name is accepted and a new name is learnt. If the LinkedIn belongs to another account in the sheet, Jarvis goes to the right profile, or does that person's rows if you named no account or row. If it can do neither, it says so once; ask again and it goes ahead. It also remembers which profile each account's requests were sent from.
 - "File > Export as PDF" and other menu bar items work in any app.
 
