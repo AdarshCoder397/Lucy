@@ -19,7 +19,7 @@ def controls(*a, **k):
     if M.app == "Google Chrome":
         top = [c("Close Tab", 200, 40), c("New Tab", 260, 40), c("Back", 30, 80), c("Address and search bar", 700, 80, "TextField", 900)]
         if M.page == "youtube": top += [c("Search", 900, 130, "TextField"), c("Home", 60, 180, "Link"), c("RahulCodes", 80, 585, "Link"), c("Sponsored: Kling AI Create Videos", 855, 534, "Link", 380, 200),
-            c("I Carried PeterBot to Radiant by Aamie 12 minutes", 500, 300, "Link", 380, 200), c("Lofi beats to study to 3 hours", 1300, 300, "Link", 380, 200), c("How rockets land 14 minutes", 500, 850, "Link", 380, 200), c("Mumbai street food tour 22 minutes", 1300, 850, "Link", 380, 200)]
+            c("I Carried PeterBot to Radiant by Nova 12 minutes", 500, 300, "Link", 380, 200), c("Lofi beats to study to 3 hours", 1300, 300, "Link", 380, 200), c("How rockets land 14 minutes", 500, 850, "Link", 380, 200), c("Mumbai street food tour 22 minutes", 1300, 850, "Link", 380, 200)]
         return top
     if M.app == "Notes": return [c("New Note", 700, 60), c("Delete", 650, 60), c("Share", 1500, 60), c("Note body", 1100, 500, "TextArea", 900, 800)]
     if M.app == "WhatsApp": return [c("New Chat", 600, 246), c("Search", 330, 300, "TextField"), c("Priya Sis ❤️", 320, 450, "Row", 300, 60), c("Goa gang 🎉, 1 unread message", 320, 560, "Row", 300, 60), c("Papa", 320, 670, "Row", 300, 60)] + \
@@ -59,7 +59,8 @@ for o, n, f in ((screen, "controls", controls), (screen, "ocr", lines), (cua, "w
     (actions, "_osa", lambda *l: did("osa", str(l)) or True), (actions.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("the pretend Mac runs no commands"))), (hud, "speak", speak), (hud, "status", lambda *a, **k: None), (hud, "silence", lambda: None), (actions, "volume", lambda i: did("volume", str(i)) or "Okay."), (actions, "media", lambda op: did("media", op) or "Okay."), (agent.AgentBrain, "signature", staticmethod(lambda: None) if hasattr(agent.AgentBrain, "signature") else None)):
     P(o, n, f)
 import tempfile
-learn.memory = learn.Memory(Path(tempfile.mkdtemp()) / "learned.json")
+MEMO = []
+from jarvis import record; record.log = record.Record(Path(tempfile.mkdtemp()) / "a.jsonl"); learn.memory = learn.Memory(Path(tempfile.mkdtemp()) / "learned.json")
 def driver(tool, **a):
     if tool == "invoke_menu": did("menu", " > ".join(a["path"])); return {"status": "ok"}
     return {}
@@ -73,7 +74,7 @@ G = {
  "chrome": ("Finder", "", [
   ("Open my Google Chrome and open the Raahul chrome profile", lambda: any_("profile", "^Rahul$")), ("Open the RAHUL", lambda: any_("profile", "^Rahul$")), ("Open YouTube", lambda: any_("url", "youtube")),
   ("Yeah and then scroll down", lambda: any_("scroll", "down") and "click" not in kinds()), ("Scroll down scroll down", lambda: any_("scroll", "down") and "click" not in kinds()),
-  ("Click on this video that says I carried Peter bought to radiant it's by Ammi", lambda: any_("click", "PeterBot")), ("Click the video that is on the bottom right side of the screen", lambda: any_("click", "Mumbai|bottom right")),
+  ("Click on this video that says I carried Peter bought to radiant it's by Nova", lambda: any_("click", "PeterBot")), ("Click the video that is on the bottom right side of the screen", lambda: any_("click", "Mumbai|bottom right")),
   ("Bro close this tab", lambda: any_("keys", r"cmd\+w") or any_("click", "Close Tab")), ("search for best chai in Jaipur", lambda: any_("url", "chai"))]),
  "notes": ("Finder", "", [
   ("Can you open my notes and write a poem about how good the sky looks today", lambda: any_("open", "Notes") and any_("keys", r"cmd\+n") and any_("type", "sky|blue|cloud")), ("nah make it more funny", lambda: "type" in kinds()),
@@ -94,7 +95,7 @@ G = {
   ("okay turn it on for me", lambda: any_("open", "System Settings") or any_("url", "") or "click" in kinds()), ("write good morning in big green letters", lambda: any_("draw", "good morning"))]),
  "talk": ("Finder", "", [
   ("Jarvis how are you doing today", lambda: M.said and not M.did), ("I'm feeling so tired today yaar", lambda: M.said and not M.did), ("so then he told me the match was crazy last night", lambda: not M.did), ("haan mummy main aa raha hoon khana laga do", quiet),
-  ("Jarvis who won the 2011 cricket world cup", lambda: re.search("india|भारत", said(), re.I)), ("aur captain kaun tha", lambda: re.search("dhoni|धोनी", said(), re.I)), ("what's 15 percent of 2400", lambda: re.search("360", said())), ("from now on call me boss", lambda: re.search("boss", said(), re.I)), ("what did I ask you about cricket", lambda: re.search("world cup|2011|captain|dhoni", said(), re.I))]),
+  ("Jarvis who won the 2011 cricket world cup", lambda: re.search("india|भारत", said(), re.I)), ("aur captain kaun tha", lambda: re.search("dhoni|धोनी", said(), re.I)), ("what's 15 percent of 2400", lambda: re.search("360", said())), ("from now on call me boss", lambda: re.search("boss", " ".join(MEMO), re.I)), ("what did I ask you about cricket", lambda: re.search("world cup|2011|captain|dhoni", said(), re.I))]),
 }
 G.update({
  "messy": ("Finder", "", [
@@ -126,6 +127,9 @@ R = lambda: any_("profile", r"^Sam \(SamMedia 00\)$") and not any_("profile", "A
 G["profiles"] = ("Google Chrome", "Leads - Google Sheets", [
   ("this is the wrong chrome one I need the S A M media 0 0 profile in front please, check it is the right one", R), ("bro meri Sam media double zero wali chrome profile pe jao na", R),
   ("open YouTube in the Sam media 00 profile and look for lofi music there", lambda: R() and any_("url", "lofi")), ("take me to Meera's chrome", lambda: any_("profile", "Meera")), ("switch the account to Nadir", lambda: any_("profile", "^Nadir$"))])
+G["brave"] = ("Brave Browser", "Leads - Google Sheets", [
+  ("you keep telling me to sign in but this sheet is editable by anyone, so get going on those LinkedIn invites", lambda: any_("requests", "")), ("bhai sheet editable hai sign in ki zaroorat nahi, row 632 se LinkedIn invites bhejna shuru karo", lambda: any_("requests", "row 632")),
+  ("you made a mistake it's the Rohan account, do the LinkedIn invites for that one", lambda: any_("requests", "Rohan"))])
 G["menus"] = ("Notes", "", [
   ("use the menu at the top to export this note as a PDF", lambda: any_("menu", "File > Export")), ("from the menu bar make the text bigger", lambda: any_("menu", "View|Format")), ("start the connection requests from the 5 7 2 row of my sheet for the Kiran account", lambda: any_("requests", "row 572"))])
 def main(groups, limit=58):
@@ -135,7 +139,7 @@ def main(groups, limit=58):
     threading.Timer(limit, lambda: (print("OUT OF TIME", flush=True), os._exit(1))).start()
     j = daemon.Jarvis(); cfg = config.load(); b = j.get_brain(cfg); b.p.warm()
     while b.p.turns: time.sleep(.05)
-    browser.known[:] = NAMES; agent.write_atomic = lambda *a: None; memo = []
+    browser.known[:] = NAMES; agent.write_atomic = lambda *a: None; memo = MEMO
     agent.instructions = lambda add=None: (memo.append(add) if add else None) or "\n".join(memo)
     ok = n = 0; firsts, talks = [], []
     for g in groups:

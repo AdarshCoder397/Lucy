@@ -17,7 +17,7 @@ CASES = {   # phrases, many taken from real voice transcripts -> expected fields
     "Notes band karo": dict(kind="close", app="Notes"),
     "Bandha Rahul profile": dict(kind="profile", name="Rahul", browser=None),
     "Open my Google Chrome profile named Rahul": dict(kind="profile", name="Rahul", browser="Google Chrome"),
-    "Can you open the Google Chrome profile named as JS media 00": dict(kind="profile", name="JS media 00", browser="Google Chrome"),
+    "Can you open the Google Chrome profile named as Sam media 00": dict(kind="profile", name="Sam media 00", browser="Google Chrome"),
     "Open the personal profile": dict(kind="profile", name="personal", browser=None),
     "Open the brave personal profile": dict(kind="profile", name="personal", browser="Brave Browser"),
     "open chrome profile Rahul and open youtube": dict(kind="profile", name="Rahul", then="open youtube"),

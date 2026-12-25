@@ -29,6 +29,9 @@ class Mock(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b"data: [DONE]\n\n")
         except OSError: pass
 
+from jarvis import record
+record.log = record.Record(tmp / "activity.jsonl")
+
 class Base(unittest.TestCase):
     def setUp(self):
         spoken.clear(); actions.pending.clear(); Mock.seen, Mock.delay = [], 0
@@ -226,6 +229,10 @@ class Agent(Base):
         self.assertEqual(len(self.p.asked), 1)
     def test_whatsapp_send_button_is_never_clicked_directly(self):
         self.app = "WhatsApp"; r = self.run_steps("send it", {"do": "click", "text": "Send"}); self.assertIn("send_whatsapp", r); self.assertEqual(self.did, [])
+    def test_a_preference_is_saved_even_if_the_brain_forgets_to(self):
+        with mock.patch.object(agent, "instructions", lambda n=None: kept.append(n) if n else ""):
+            for said, ok in (("from now on call me boss", 1), ("call me back when it's done", 0), ("remember that my password is hunter2", 0), ("what does from now on mean?", 0)):
+                kept = []; self.p.script = lambda c, h: iter(["Got it, boss!"]); self.b.ask(said, threading.Event()); self.assertEqual(len(kept), ok, said)
     def test_remember_only_when_asked_and_never_secrets(self):
         with mock.patch.object(agent, "instructions", lambda add=None: self.did.append(add) if add else ""):
             for said, note, ok in (("from now on call me boss", "Call the user boss", 1), ("open notes please", "x", 0), ("remember my password", "password is hunter2", 0)):

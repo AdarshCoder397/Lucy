@@ -11,6 +11,7 @@ HEAD = ["First name", "Last name", "Company", "LinkedIn Profile URL", "Sending a
 URL = "https://docs.google.com/spreadsheets/d/1abcdefghijklmnopqrstuvwxyz/edit?gid=7#gid=7"
 def row(name, sent="FALSE", who="Asha", at="", plan="25 Dec 2026", nxt="Check history / send request"): f, l = name.split(); return [f, l, "Co", f"https://www.linkedin.com/in/{f.lower()}-{l.lower()}", who, nxt, sent, at, plan]
 
+PATIENCE = .15
 class World:
     """A browser with a sheet tab and LinkedIn. `kind` says how each profile behaves."""
     def __init__(self, rows, **kind):
@@ -70,7 +71,7 @@ class Jobs(T.Base):
         for o, n, f in ((jobs, "page", w.page), (jobs, "title", lambda app: w.page(app)["title"]), (jobs, "STORE", Path(d.name) / "jobs.json"), (jobs, "CFG_DIR", Path(d.name)), (jobs, "front", lambda *a: None), (actions, "click_at", w.click), (actions, "type_text", w.type), (cua, "hotkey", w.key),
                         (browser, "open_url", w.open), (browser, "default_browser", lambda: "Google Chrome"), (jobs.Sheet, "_fetch", lambda s, cells="": w.fetch(cells)), (cua, "pause", lambda s, c=None: cua.check(c) or time.sleep(min(s, .003)))):
             p = mock.patch.object(o, n, f); p.start(); self.addCleanup(p.stop)
-        real = jobs.until; p = mock.patch.object(jobs, "until", lambda t, a, c, patience, every=.12, first=None: real(t, a, c, min(patience, .15), every, first)); p.start(); self.addCleanup(p.stop); return w
+        real = jobs.until; p = mock.patch.object(jobs, "until", lambda t, a, c, patience, every=.12, first=None: real(t, a, c, min(patience, PATIENCE), every, first)); p.start(); self.addCleanup(p.stop); return w
     def go(self, rows, count=None, account="Asha", stop_after=None, **kind):
         w = self.world(rows, **kind); s = jobs.Sheet.find(); todo, who, tick = jobs.requests(s, count, account, today=DAY); self.said = []
         self.j = jobs.Job(s, todo, tick, jobs.Connect(s, who), "requests", lambda: False, self.said.append); self.j.thread.join(20); return w

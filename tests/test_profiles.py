@@ -70,7 +70,7 @@ class Moving(J.Base if hasattr(J, "Base") else unittest.TestCase):
              mock.patch.object(browser, "open_url", open_url), mock.patch.object(jobs, "store"), mock.patch.object(hud, "status"):
             self.extra = []; r = d.move(threading.Event(), intents.parse("copy the sheet link and open it in the Sam media 00 profile")); self.assertEqual((r, opened, sent), (f"The sheet is open in {RIGHT}.", [J.URL], []))
             d.move(threading.Event(), intents.parse("open the sheet in the Sam media 00 profile and do the same from row 572")); self.assertEqual(sent, [(None, "", False, 572, RIGHT)]); self.assertEqual(len(opened), 1)       # already open there
-            self.extra = [{"role": "Button", "text": "Sign in"}]; sent.clear(); r = d.move(threading.Event(), intents.parse("open the sheet in the Sam media 00 profile and do the same")); self.assertIn("isn't signed in", r); self.assertEqual(sent, [])
+            self.extra = [{"role": "Button", "text": "Sign in"}, {"role": "Button", "text": "View only"}]; sent.clear(); r = d.move(threading.Event(), intents.parse("open the sheet in the Sam media 00 profile and do the same")); self.assertIn("isn't signed in", r); self.assertEqual(sent, [])
     def test_do_the_same_joins_the_move(self):
         d = self.d(); d.get_brain = lambda cfg: None; moved, linked = [], []; go = threading.Event()
         def move(c, i): moved.append((i["again"], i["row"])); d.moved = (daemon.time.monotonic(), RIGHT); go.wait(.3); return "The sheet is open."
