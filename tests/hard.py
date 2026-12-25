@@ -130,6 +130,10 @@ G["profiles"] = ("Google Chrome", "Leads - Google Sheets", [
 G["brave"] = ("Brave Browser", "Leads - Google Sheets", [
   ("you keep telling me to sign in but this sheet is editable by anyone, so get going on those LinkedIn invites", lambda: any_("requests", "")), ("bhai sheet editable hai sign in ki zaroorat nahi, row 632 se LinkedIn invites bhejna shuru karo", lambda: any_("requests", "row 632")),
   ("you made a mistake it's the Rohan account, do the LinkedIn invites for that one", lambda: any_("requests", "Rohan"))])
+G["row"] = ("Brave Browser", "Leads - Google Sheets", [
+  ("close both of the brave profiles and open the third brave profile which is named as MEERA and continue sending connection request from the role number 692", lambda: any_("profile", "Meera") and any_("requests", "692"))])
+G["row2"] = ("Brave Browser", "Leads - Google Sheets", [
+  ("get going with the LinkedIn invites from road number", lambda: any_("requests", "row None") and not any_("requests", r"row \d")), ("continue the LinkedIn invites here, from row number seven twenty two", lambda: any_("requests", "row 722"))])
 G["menus"] = ("Notes", "", [
   ("use the menu at the top to export this note as a PDF", lambda: any_("menu", "File > Export")), ("from the menu bar make the text bigger", lambda: any_("menu", "View|Format")), ("start the connection requests from the 5 7 2 row of my sheet for the Kiran account", lambda: any_("requests", "row 572"))])
 def main(groups, limit=58):

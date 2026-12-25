@@ -31,6 +31,7 @@ class Mock(http.server.BaseHTTPRequestHandler):
 
 from jarvis import record
 record.log = record.Record(tmp / "activity.jsonl")
+from jarvis import jobs as _jobs; _jobs.STORE = tmp / "jobs.json"          # no test may touch the user's own files
 
 class Base(unittest.TestCase):
     def setUp(self):

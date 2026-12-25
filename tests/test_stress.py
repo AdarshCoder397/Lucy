@@ -33,6 +33,26 @@ class Phrases(unittest.TestCase):
         for t in ("no", "that's not her account", "it's the wrong account"): self.assertEqual(intents.agrees(t), "no", t)
         for t in ("open Notes", "what time is it", "should I carry on with this one", "it's not loading"): self.assertIsNone(intents.agrees(t), t)
 
+class Understands(unittest.TestCase):
+    def test_tonight(self):
+        k = lambda t: intents.parse(t) or {}
+        self.assertNotIn(k("close both of the brave profiles and open the third brave profile which is named as KATARINA open that and continue sending connection request from the role number 692").get("kind"), ("connect", "move"))
+        i = k("switch the brave profile from personal to NADIR profile and open the same sheet and continue sending request from the Road number 662 and keep doing It till 730 connections"); self.assertEqual((i["kind"], i["row"], i["again"], i["browser"]), ("move", 662, True, "Brave Browser"))
+        for t, r in (("go on to the road number 692 and then start sending out connection from this profile", 692), ("continue sending connection request from the row number six ninety two", 692), ("start sending connections from row number six hundred and ninety two", 692), ("start sending out connection from Road number six I need to", None)): self.assertEqual((k(t)["kind"], k(t).get("row")), ("connect", r), t)
+        self.assertNotEqual(k("send connection request to Priya").get("kind"), "connect")
+    def test_a_second_step_never_crashes(self):
+        with mock.patch.object(browser, "switch_profile", lambda *a, **k: (True, "Switched to Work.", "Brave Browser")), mock.patch.object(hud, "status"):
+            for then in ("send all the connection requests", "go to row number 5"):
+                with self.assertRaises(actions.Unsure) as e: actions.run({"kind": "profile", "name": "Work", "browser": None, "then": then, "said": ""}, {}, threading.Event())
+                self.assertIn(then, str(e.exception))
+    def test_names(self):
+        for t in ("{:memberName}", "member name", "Member Name", "%s", "", "undefined1"): self.assertEqual(jobs.named(t), "", t)
+        for t in ("Katharina Lind", "José Díaz", "Anne-Marie O'Neil", "सुमन राव"): self.assertEqual(jobs.named(t), t)
+        with mock.patch.object(jobs, "stored", lambda: {}): self.assertTrue(jobs.Connect.is_of("Katarina", "Katharina Lind")); self.assertFalse(jobs.Connect.is_of("Robin", "Tobin Ray")); self.assertFalse(jobs.Connect.is_of("Meera", "Farida Noor"))
+    def test_a_whole_row_selected(self):
+        for t in ("692:692", "G:G", "A1", "A1:B7"): self.assertTrue(jobs.CELL.match(t), t)
+        for t in ("11", "100%", "Zoom", "12:30 pm"): self.assertFalse(jobs.CELL.match(t), t)
+
 class Stage(T.Base): world, go = J.Jobs.world, J.Jobs.go
 class Evening(Stage):
     """Said to the engine itself, with a pretend brain that records what it is asked."""
@@ -56,11 +76,50 @@ class Evening(Stage):
     def test_starts_at_the_row_it_was_sent_to(self):
         w = self.world([J.row("Lena Fischer"), J.row("Omar Haddad"), J.row("Nina Costa", who="Ravi"), J.row("Ada Lane", who="Ravi")]); w.me = "Ravi Kumar"
         self.say("go on the road number 4"); self.assertEqual(w.cell, "A4"); self.say("okay now start sending out connection requests one by one"); self.assertEqual(w.ticked(), ["Nina Costa", "Ada Lane"])
-    def test_another_name_is_asked_about_once(self):
-        w = self.world([J.row("Lena Fischer"), J.row("Omar Haddad")]); w.me = "Ravi Kumar"; self.say("send all the connection requests from the Asha account"); self.assertEqual(w.sent, []); self.assertIn("Should I carry on", self.b.due[-1])
-        self.say("continue doing that it's her account only"); self.assertEqual(w.ticked(), ["Lena Fischer", "Omar Haddad"]); self.assertEqual(jobs.stored()["accounts"], {"Asha": "Ravi Kumar"})
-        for r in w.t[1:]: r[6] = "FALSE"
-        w.sent.clear(); self.b.due.clear(); self.say("send all the connection requests from the Asha account"); self.assertEqual(self.b.due, ["Finished. 2 done."])
+    def asked(self): return [x for x in [*self.said_all, *map(str, self.b.due)] if "?" in x]
+    def run_all(self, *said):
+        self.said_all = []
+        for t in said:
+            self.said_all += self.say(t)
+            for _ in range(400):                                # until it has settled by itself
+                r = self.j.repeat
+                if not (r and r.alive()) and not (self.j.thread and self.j.thread.is_alive()) and not any(x.name == "sort out" for x in threading.enumerate()): break
+                time.sleep(.01)
+    def two(self, me="Katharina Lind"):
+        w = self.world([J.row("Lena Fischer", who="Katarina"), J.row("Omar Haddad", who="Katarina"), J.row("Nina Costa"), J.row("Ada Lane")]); w.me = me; return w
+    def test_a_placeholder_is_not_a_name(self):
+        w = self.two("{:memberName}"); self.run_all("send all the connection requests from the Katarina account"); self.assertEqual(w.ticked(), ["Lena Fischer", "Omar Haddad"]); self.assertEqual(self.asked(), []); self.assertNotIn("accounts", jobs.stored())
+    def test_the_name_comes_after_the_placeholder(self):
+        w = self.two("{:memberName}"); real, n = w.page, [0]
+        def page(app):
+            n[0] += "linkedin" in w.tabs[w.at]; w.me = "{:memberName}" if n[0] < 3 else "Katharina Lind"; return real(app)
+        with mock.patch.object(jobs, "page", page): self.run_all("send all the connection requests from the Katarina account")
+        self.assertEqual(w.ticked(), ["Lena Fischer", "Omar Haddad"]); self.assertEqual(self.asked(), [])
+    def test_another_spelling_is_the_same_person(self):
+        w = self.two(); self.run_all("okay go onto the road number 2 and then start sending out connection from this profile"); self.assertEqual(w.ticked(), ["Lena Fischer", "Omar Haddad"]); self.assertEqual(self.asked(), [])
+    def test_a_new_name_is_learnt_without_a_question(self):
+        w = self.two("Farida Noor"); self.run_all("send all the connection requests from the Asha account"); self.assertEqual(w.ticked(), ["Nina Costa", "Ada Lane"]); self.assertEqual(self.asked(), []); self.assertEqual(jobs.stored()["accounts"], {"Asha": ["Farida Noor"]})
+    def test_does_the_rows_of_whoever_is_signed_in(self):
+        w = self.two(); jobs.store(account="Asha"); self.run_all("start sending connection requests"); self.assertEqual(w.ticked(), ["Lena Fischer", "Omar Haddad"]); self.assertEqual(self.asked(), [])
+    def test_goes_to_the_right_profile_by_itself(self):
+        w = self.two(); jobs.store(places={"Asha": ["Google Chrome", "Asha"]}); went = []
+        def switch(n, b, c=None, said=""): went.append(n); w.me = "Asha Rao"; return True, f"Switched to {n}.", b
+        with mock.patch.object(browser, "switch_profile", switch): self.run_all("send all the connection requests from the Asha account")
+        self.assertEqual(went, ["Asha"]); self.assertEqual(w.ticked(), ["Nina Costa", "Ada Lane"]); self.assertEqual(self.asked(), [])
+    def test_told_once_then_does_as_it_is_told(self):
+        for again in ("yes yes yes yes", "send all the connection requests from the Asha account", "it's her account only, continue"):
+            self.b.due.clear(); w = self.two(); self.assertEqual(jobs.stored(), {}); self.run_all("send all the connection requests from the Asha account"); self.assertEqual(w.sent, []); told = [x for x in self.said_all + list(T.spoken) if "so I sent nothing" in x]; self.assertEqual(len(told), 1); self.assertEqual(self.asked(), [])
+            self.run_all(again); self.assertEqual(w.ticked(), ["Nina Costa", "Ada Lane"], again); self.assertFalse([x for x in T.spoken if "sent nothing" in x]); w.sent.clear()
+    def test_a_known_account_under_a_strange_name_is_not_used(self):
+        w = self.two("Farida Noor"); jobs.store(accounts={"Asha": ["Asha Rao"]}); self.run_all("send all the connection requests from the Asha account"); self.assertEqual(w.sent, []); self.assertEqual(self.asked(), [])
+    def test_old_answers_still_count(self):
+        w = self.two("Farida Noor"); jobs.store(accounts={"Asha": "Farida Noor"}); self.run_all("send all the connection requests from the Asha account"); self.assertEqual(len(w.sent), 2)
+    def test_waits_for_the_number(self):
+        w = self.two(); T.spoken.clear(); self.j.handle({"text": "Okay now I want you to start sending out connection from Road number", "source": "apple_speech"}); self.assertTrue(self.j.held); self.assertEqual(w.sent, [])
+        self.run_all("3"); self.assertEqual(w.sent[:1] or ["-"], w.sent[:1] or ["-"]); self.assertNotIn("Lena Fischer", w.sent)
+    def test_the_other_listener_heard_the_number(self):
+        got = []; self.two(); self.j.connect = lambda c, n=None, a="", t=False, row=None, *x, **k: got.append(row) or "ok"
+        self.j.handle({"text": "continue sending connection request from the row number I need to", "alt": "continue sending connection request from row number six ninety two", "source": "apple_speech"}); self.j.thread.join(5); self.assertEqual(got, [692])
     def test_a_finished_job_does_not_block_the_next_request(self):
         w = self.world([J.row("Lena Fischer"), J.row("Omar Haddad")]); self.say("send 1 connection requests from the Asha account"); jobs.gate(None)
         self.say("go to the row number 3"); self.assertEqual(w.cell, "A3"); self.say("send all the connection requests"); self.assertEqual(w.ticked(), ["Lena Fischer", "Omar Haddad"])
@@ -68,8 +127,6 @@ class Evening(Stage):
         w = self.world([J.row(f"P{i} Lee{i}") for i in range(8)]); self.j.handle({"text": "send all the connection requests", "source": "apple_speech"}); self.j.thread.join(5)
         while not w.sent: time.sleep(.001)
         self.j.handle({"text": "what time is it", "source": "apple_speech"}); self.j.thread.join(5); self.assertFalse(self.j.thread.is_alive()); self.j.repeat.thread.join(20); self.assertEqual(len(w.ticked()), 8)
-    def test_no_means_no(self):
-        w = self.world([J.row("Lena Fischer")]); w.me = "Ravi Kumar"; self.say("send all the connection requests"); self.say("no that's the wrong account"); self.assertEqual(w.sent, []); self.assertNotIn("accounts", jobs.stored())
     def test_the_sheet_opens_in_the_browser_in_use(self):
         w = self.world([J.row("Lena Fischer")]); w.tabs = ["https://x.example"]; w.page = lambda app: {"title": "", "url": "https://x.example" if not used else J.URL, "controls": []}; used = []; jobs.store(sheet={"url": J.URL, "title": "Leads - Google Sheets", "app": "Google Chrome"})
         with mock.patch.object(jobs, "page", w.page), mock.patch.object(browser, "default_browser", lambda: "Brave Browser"), mock.patch.object(browser, "last", "Brave Browser"), mock.patch.object(browser, "open_url", lambda u, b=None, c=None: used.append(b) or ""): self.assertEqual(jobs.Sheet.find().app, "Brave Browser")

@@ -90,7 +90,7 @@ class Jobs(T.Base):
     def test_a_tick_that_does_not_stick_stops_the_job(self):
         w = self.world([row("Lena Fischer"), row("Omar Haddad")]); w.sticky = True; s = jobs.Sheet.find(); r, who, t = jobs.requests(s, None, "Asha", today=DAY); said = []; jobs.Job(s, r, t, jobs.Connect(s, who), "x", lambda: False, said.append).thread.join(20); self.assertEqual(w.sent, ["Lena Fischer"]); self.assertIn("isn't ticked", said[0])
     def test_wrong_account_or_person(self):
-        w = self.world([row("Lena Fischer")]); w.me = "Ravi Kumar"; s = jobs.Sheet.find(); r, who, t = jobs.requests(s, None, "Asha", today=DAY); said = []; jobs.Job(s, r, t, jobs.Connect(s, who), "x", lambda: False, said.append).thread.join(20); self.assertEqual(w.sent, []); self.assertIn("Ravi Kumar", said[0])
+        w = self.world([row("Lena Fischer")]); w.me = "Ravi Kumar"; jobs.store(accounts={"Asha": ["Asha Rao"]}); s = jobs.Sheet.find(); r, who, t = jobs.requests(s, None, "Asha", today=DAY); said = []; jobs.Job(s, r, t, jobs.Connect(s, who), "x", lambda: False, said.append).thread.join(20); self.assertEqual(w.sent, []); self.assertIn("Ravi Kumar", said[0])
     def test_which_rows(self):
         rows = [row("A Done", "TRUE", at="2026-12-25 09:00:00"), row("B Later", plan="26 Dec 2026"), row("C Paused", nxt="Pause outreach"), row("D Due"), row("E Due")]; self.world(rows); s = jobs.Sheet.find()
         self.assertEqual([r["row"] for r in jobs.requests(s, None, "asha", today=DAY)[0]], [5, 6]); self.assertEqual(len(jobs.requests(s, 1, "Asha", False, today=DAY)[0]), 1); self.assertEqual(len(jobs.requests(s, 2, "Asha", True, today=DAY)[0]), 1)
