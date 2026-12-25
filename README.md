@@ -141,3 +141,11 @@ With a Google Sheet open, say "send today's connection requests" or "send 5 conn
 For other jobs over a sheet, describe the job once; Jarvis works out the steps, remembers them in `~/.jarvis/jobs.json`, and starts without the AI next time.
 
 Jarvis asks before messages, payments, deleting, and posting or installing something you didn't ask for. Say "ask me first" to be asked before connection requests too.
+
+## Chrome profiles and the menu bar
+
+Say "open the Sam media 00 profile", "switch the account to Nadir", or spell it: "S A M media 0 0". Jarvis uses the Profiles menu at the top of the screen, goes by your own words, and checks that the right window came to the front.
+
+- "Copy the sheet link and open it in the X profile" takes the sheet along. Add "then do the same from row 572" to carry on with the requests there. If you don't name a row or an account, it asks which account to send from. It won't start in a profile that can't edit the sheet.
+- "File > Export as PDF" and other menu bar items work in any app.
+
