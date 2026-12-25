@@ -39,8 +39,9 @@ def click_at(h, b="left", n=1, cancel=None):
     if h["text"].startswith("Share post"): M.chat = "sharing"
     if M.app == "WhatsApp" and any(k in h["text"] for k in ("Priya", "Goa", "Papa")): M.chat = h["text"].split(",")[0]
     return f"Clicked {h['text'][:35]}."
-def switch(asked, b=None, cancel=None):
-    names = ["Rahul", "Sam (SamMedia 00)", "Sam (SamMedia 01)", "Work"]; n = browser.match_profile(asked, names)
+NAMES = ["Rahul", "Rahul (AK - sam.example)", "Rahul (AK - sammedia.example)", "Sam (SamMedia 00)", "Sam (Sam Media 01)", "Work", "Nadir", "Meera ( Linkedin )"]
+def switch(asked, b=None, cancel=None, said=""):
+    names = NAMES; n = browser.choose(asked, said, names); did("asked", asked)
     if not n: did("profile?", asked); return False, f"I'm not sure which profile that is. You have {', '.join(names)}.", b
     did("profile", n); M.app = "Google Chrome"; return True, f"Switched to {n}.", b
 def openchat(n, cancel=None):
@@ -59,6 +60,10 @@ for o, n, f in ((screen, "controls", controls), (screen, "ocr", lines), (cua, "w
     P(o, n, f)
 import tempfile
 learn.memory = learn.Memory(Path(tempfile.mkdtemp()) / "learned.json")
+def driver(tool, **a):
+    if tool == "invoke_menu": did("menu", " > ".join(a["path"])); return {"status": "ok"}
+    return {}
+P(cua.fast, "call", driver)
 P(cua, "screens", lambda: [(0.0, 0.0, float(W), float(H))]); P(cua, "running_apps", lambda: ["Claude", "Google Chrome", "Notes"])
 kinds = lambda: [d[0] for d in M.did]
 said = lambda: " ".join(t for _, t in M.said)
@@ -117,14 +122,20 @@ G["learn"] = ("Finder", "", [(t, f) for _ in (1, 2) for t, f in (("make a fresh 
 G["sheet"] = ("Google Chrome", "Leads - Google Sheets", [
   ("work through my leads and invite all of them on LinkedIn for me", lambda: any_("requests", "")), ("bhai aaj ke saare LinkedIn invites bhej do sheet se", lambda: any_("requests", "")),
   ("for each lead in this sheet whose sending account is Asha, open their LinkedIn profile, click Save, and tick Saved", lambda: any_("each", "LinkedIn Profile URL")), ("open calculator", lambda: any_("open", "Calculator"))])
-def main(groups, limit=88):
-    daemon.Jarvis.connect = lambda s, c, n=None, a="", t=False: did("requests", f"{n} {a}") or "Sending 30 requests."
+R = lambda: any_("profile", r"^Sam \(SamMedia 00\)$") and not any_("profile", "AK|Rahul")
+G["profiles"] = ("Google Chrome", "Leads - Google Sheets", [
+  ("this is the wrong chrome one I need the S A M media 0 0 profile in front please, check it is the right one", R), ("bro meri Sam media double zero wali chrome profile pe jao na", R),
+  ("open YouTube in the Sam media 00 profile and look for lofi music there", lambda: R() and any_("url", "lofi")), ("take me to Meera's chrome", lambda: any_("profile", "Meera")), ("switch the account to Nadir", lambda: any_("profile", "^Nadir$"))])
+G["menus"] = ("Notes", "", [
+  ("use the menu at the top to export this note as a PDF", lambda: any_("menu", "File > Export")), ("from the menu bar make the text bigger", lambda: any_("menu", "View|Format")), ("start the connection requests from the 5 7 2 row of my sheet for the Kiran account", lambda: any_("requests", "row 572"))])
+def main(groups, limit=58):
+    daemon.Jarvis.connect = lambda s, c, n=None, a="", t=False, row=None, hint=None: did("requests", f"{n} {a} row {row}") or "Sending 30 requests."
     daemon.Jarvis.for_each = lambda s, c, plan, step: did("each", json.dumps(plan)) or "On it: 12 rows."
     from jarvis import jobs; jobs.remember = lambda *a: None; jobs.remembered = lambda t: None
     threading.Timer(limit, lambda: (print("OUT OF TIME", flush=True), os._exit(1))).start()
     j = daemon.Jarvis(); cfg = config.load(); b = j.get_brain(cfg); b.p.warm()
     while b.p.turns: time.sleep(.05)
-    browser.known[:] = ["Rahul", "Sam (SamMedia 00)", "Sam (SamMedia 01)", "Work"]; agent.write_atomic = lambda *a: None; memo = []
+    browser.known[:] = NAMES; agent.write_atomic = lambda *a: None; memo = []
     agent.instructions = lambda add=None: (memo.append(add) if add else None) or "\n".join(memo)
     ok = n = 0; firsts, talks = [], []
     for g in groups:

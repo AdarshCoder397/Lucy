@@ -67,10 +67,10 @@ class World:
 class Jobs(T.Base):
     def world(self, rows, **kind):
         w = self.w = World(rows, **kind); d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup)
-        for o, n, f in ((jobs, "page", w.page), (jobs, "STORE", Path(d.name) / "jobs.json"), (jobs, "CFG_DIR", Path(d.name)), (jobs, "front", lambda *a: None), (actions, "click_at", w.click), (actions, "type_text", w.type), (cua, "hotkey", w.key),
+        for o, n, f in ((jobs, "page", w.page), (jobs, "title", lambda app: w.page(app)["title"]), (jobs, "STORE", Path(d.name) / "jobs.json"), (jobs, "CFG_DIR", Path(d.name)), (jobs, "front", lambda *a: None), (actions, "click_at", w.click), (actions, "type_text", w.type), (cua, "hotkey", w.key),
                         (browser, "open_url", w.open), (browser, "default_browser", lambda: "Google Chrome"), (jobs.Sheet, "_fetch", lambda s, cells="": w.fetch(cells)), (cua, "pause", lambda s, c=None: cua.check(c) or time.sleep(min(s, .003)))):
             p = mock.patch.object(o, n, f); p.start(); self.addCleanup(p.stop)
-        real = jobs.until; p = mock.patch.object(jobs, "until", lambda t, a, c, patience, every=.12: real(t, a, c, min(patience, .15), every)); p.start(); self.addCleanup(p.stop); return w
+        real = jobs.until; p = mock.patch.object(jobs, "until", lambda t, a, c, patience, every=.12, first=None: real(t, a, c, min(patience, .15), every, first)); p.start(); self.addCleanup(p.stop); return w
     def go(self, rows, count=None, account="Asha", stop_after=None, **kind):
         w = self.world(rows, **kind); s = jobs.Sheet.find(); todo, who, tick = jobs.requests(s, count, account, today=DAY); self.said = []
         self.j = jobs.Job(s, todo, tick, jobs.Connect(s, who), "requests", lambda: False, self.said.append); self.j.thread.join(20); return w
