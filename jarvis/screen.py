@@ -106,8 +106,12 @@ def controls(at=None, limit=4000):
     pid, wid, w = (at["pid"], at["window_id"], at["w"]) if at else window()
     if not wid: return []
     r = fast.call("get_window_state", pid=pid, window_id=wid, include_screenshot=False, tree_format="elements", max_elements=limit)
-    b, out = w["bounds"], []
-    for e in r.get("elements") or []:
+    return named(r.get("elements") or [], w["bounds"], pid, wid)
+
+def named(elements, b, pid, wid):
+    """The visible, named controls among what macOS listed."""
+    out = []
+    for e in elements:
         f, t = e.get("frame") or {}, str(e.get("label") or e.get("title") or "").strip()
         if e.get("role") not in CLICKABLE or not t or not f.get("w") or not f.get("h") or f["w"] < 3 or f["h"] < 3: continue
         cx, cy = f["x"] + f["w"] / 2, f["y"] + f["h"] / 2

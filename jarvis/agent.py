@@ -46,6 +46,8 @@ HOW TO ACT
 
 - FINISH THE MISSION. Hold on to what the user asked for until it is really done. If one way fails, try another: the exact name from the list, a shortcut, a menu, x and y from look, or the web version. Only stop when you have run out of ways, and then say what blocked you.
 - For anything that should go on until the user says stop ("keep going to the next reel", "keep refreshing"), use keep_doing once. Never repeat it yourself with waits.
+- For the same thing over many rows of a Google Sheet, call for_each_row once (connection_requests for LinkedIn requests). Never work through the rows yourself.
+- To open a sheet the user works in, click its browser tab. Don't go through Google Drive.
 - WHAT YOU LEARNT BEFORE lists hints from earlier requests. Prefer them, but the screen decides.
 
 HOW TO TALK
@@ -346,7 +348,7 @@ class AgentBrain:
         keep, self.keep = self.keep, False
         done = self.did if keep else []                          # another brain is taking over: what was done still counts
         self.wish = (self.wish + " " + text)[-1200:] if keep or steer else text
-        if not keep: self.agreed, self.nagged, self.acted = set(), False, False
+        if not keep: self.agreed, self.nagged, self.acted = set(), 0, False
         if not (keep or steer): self.trace, self.odd, self.failed, self.pushes, self.started, self.before_app = [], bool(self.before or self.notes and "already did this part" in self.notes[-1]), [], 0, time.monotonic(), cua.front_app().get("name", "")
         elif steer: self.odd = True
         self.idle_hands = False; self.held_back = ""
@@ -634,8 +636,8 @@ class AgentBrain:
         return {"text": self.view(cancel, lines, 120), "image": base64.b64encode(jpg).decode()}, None
     def t_ask_user(self, a, cancel):
         q = str(a.get("question") or "Can you say more?")[:240]
-        if not self.nagged and not MISSING.search(q):               # Jarvis decides ordinary things itself; only a second try gets through
-            self.nagged = True; return "NOT ASKED. The user doesn't want questions about ordinary things. Make the most sensible choice yourself and do it now. Ask again only if a wrong guess would do real harm or you truly can't go on.", None
+        if self.nagged < 2 and not MISSING.search(q):               # Jarvis decides ordinary things itself; only a second try gets through
+            self.nagged += 1; return "NOT ASKED. The user doesn't want questions about ordinary things. Make the most sensible choice yourself and do it now. Ask again only if a wrong guess would do real harm or you truly can't go on.", None
         return "", q
     def t_remind(self, a, cancel):
         try: secs = float(a.get("seconds") or 0)
@@ -678,6 +680,28 @@ class AgentBrain:
             overlay.draw(d); out.append(f"{d['id']}: drawn.")
         say = str(a.get("say") or "").strip()
         return (" ".join(out) or "Removed.", None) if not say or any("isn't" in o for o in out) else ("", say)
+    connect = for_each = None
+    def t_connection_requests(self, a, cancel):
+        """The whole job runs without the brain."""
+        if not self.connect: return "Not available.", None
+        try: n = int(a["count"]) if a.get("count") else None
+        except (TypeError, ValueError): n = None
+        try: return "", self.connect(cancel, n, str(a.get("account") or ""), False)
+        except actions.Unsure as e: return "NOT STARTED: " + str(e), None
+    def job_step(self, wish):
+        """Carry out one step of a job for the user's words `wish`, whatever else has been asked since."""
+        def go(do, s, st, c): self.wish, self.agreed = wish, set(); return self.step(do, dict(s), st, c)
+        return go
+    def t_for_each_row(self, a, cancel):
+        steps = [s for s in (a.get("steps") or []) if isinstance(s, dict)][:12]; ok = {"open_url", "click", "type", "keys", "scroll", "wait"}
+        if not self.for_each or not steps or any(s.get("do") not in ok or (s["do"] == "click" and not s.get("text")) for s in steps): return "NOT STARTED: use only open_url, click by exact name, type, keys, scroll and wait.", None
+        plan = {"where": {str(k): str(v) for k, v in (a.get("where") or {}).items()}, "tick": str(a.get("tick") or ""), "limit": a.get("limit"), "what": str(a.get("what") or "rows"), "steps": steps}
+        try: said = self.for_each(cancel, plan, self.job_step(self.wish))
+        except Exception as e:
+            if type(e).__name__ not in ("Halt", "Skip", "Unsure"): raise
+            return "NOT STARTED: " + str(e), None
+        if self.cfg.get("learn", True): from . import jobs; jobs.remember(self.said, plan)
+        return "", said
     def t_keep_doing(self, a, cancel):
         """Hand a repeating job to Jarvis itself, which goes on without the brain until the user says stop."""
         steps = [s for s in (a.get("steps") or []) if isinstance(s, dict)][:4]; every = max(1.0, min(600.0, float(a.get("every") or 6)))

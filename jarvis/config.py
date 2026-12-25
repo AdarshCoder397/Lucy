@@ -34,6 +34,7 @@ DEFAULTS = {
     "talk": "answers",            # answers: ordinary actions are done silently | all: every result is spoken
     "voice_en": "Aman", "voice_hi": "Lekha", "voice_rate": 215,
     "speed": "fast",              # fast | balanced | deliberate: how quickly the cursor moves
+    "free": True,                 # do ordinary things without asking; messages, money and permanent deletions are always checked
     "learn": True,                # remember what worked and what didn't (~/.jarvis/learned.json)
     "contacts": [],               # names to help speech recognition
 }

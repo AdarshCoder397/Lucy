@@ -97,6 +97,41 @@ def yes_and(raw):
     """'Yes, share it to Arjun' -> 'share it to Arjun'. '' if it isn't a yes, or takes it back."""
     m = re.match(r"(?:yes|yeah|yep|yup|sure|haan?|go ahead)\b\s+(?:and |aur |please |bro |jarvis )*(.+)", _plain(raw), re.I)
     return m.group(1) if m and not re.search(r"\b(?:but|not|no|don'?t|wait|nahi|mat|lekin|except|instead|change|stop|cancel|first|pehle)\b", m.group(1), re.I) else ""
+_FINE = set("yes yeah yep yup sure ok okay haan han ha please do it that this click press send go ahead and you have full freedom to things anything everything with without asking permission me my can always just bro buddy bhai yaar jarvis kar karo do bhej the all full complete already told said i thing now".split())
+def answer(text, question, alt=""):
+    """What the user said to a yes/no question, when the microphone may have caught Jarvis asking it: 'yes', 'no', 'echo' (only its own voice), or what is left once the question is taken out."""
+    def cut(t):
+        ws, q = _plain(t).lower().split(), _plain("should i " + question).lower().split(); best = (0, 0)
+        for i in range(len(ws)):
+            for n in range(min(3, len(q)), len(q) + 1):
+                part = ws[i:i + n]
+                if len(part) == n:
+                    s = difflib.SequenceMatcher(None, " ".join(part), " ".join(q[-n:])).ratio()
+                    if s >= .8 and i <= 2 and n * s > best[0]: best = (n * s, i + n)
+        return " ".join(ws[best[1]:]), bool(best[1])
+    def read(t):
+        rest, asked = cut(t); ws = rest.split()
+        if not ws: return "echo" if asked else ""
+        if is_no(rest) or re.search(r"\b(?:no|not|don'?t|nahi|mat|wait|stop|cancel|instead|but)\b", rest): return "no" if is_no(rest) else rest
+        if is_yes(rest) or (ws[0] in ("yes", "yeah", "yep", "yup", "sure", "haan", "ok", "okay") and set(ws) <= _FINE): return "yes"
+        return rest
+    a = read(text); return "yes" if a == "echo" and alt and read(alt) == "yes" else a
+
+FREEDOM = re.compile(r"\b(?:full|complete|total|all the) (?:freedom|permission|control)\b|\b(?:don'?t|do not|stop|never|no need to) (?:keep )?ask(?:ing)? (?:me )?(?:for )?(?:my )?(?:permissions?|anything|questions|every ?time|again(?: and again)?|small things|for (?:every|each)thing)\b|\bwithout asking(?: me| for my permission)?$", re.I)
+def frees(raw):
+    """'You have full freedom, don't ask me': only that, with no job in the same sentence."""
+    return bool(FREEDOM.search(_plain(raw))) and set(_plain(raw).lower().split()) <= _FINE | set("small basic question questions ask asking asked again don't dont not stop never no need for every each everything everytime time i want your own on things from or permissions keep of a from control total little anymore".split())
+
+_TIMES = {"five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50}
+def connecting(raw):
+    """'start sending the connection requests from my sheet, 30 today from the Asha account' -> the job, or None."""
+    low = _plain(raw).lower()
+    if not re.search(r"\b(?:connection|connect|linked ?in|linkin)\b.*\b(?:requests?|invit\w*)\b|\b(?:requests?|invit\w*)\b.*\b(?:linked ?in|linkin|leads|connection)\b", low): return None
+    if not re.search(r"\b(?:send(?:ing)?|start|continue|resume|keep|carry on|bhej\w*|do)\b", low) or re.search(r"\b(?:don'?t|do not|how|why|did|have you|stop|cancel|accept\w*|withdraw|mat|nahi|latest lead|message)\b(?!.*\b(?:start|now) (?:sending|start))", low): return None
+    if not re.search(r"\b(?:requests|invites|invitations|sheet|leads|each|every|one by one|all|today'?s?|\d+|" + "|".join(_TIMES) + r")\b", low): return None
+    n = re.findall(r"\b(\d{1,3}|" + "|".join(_TIMES) + r")\b(?= (?:\w+ ){0,3}?(?:requests?|connections?|invit\w*|leads|profiles|people))", low); a = re.findall(r"\b(?:from|using|with|for) (?:the |my )?(\w+)(?:'?s)? (?:linked ?in )?account\b", low)
+    return {"kind": "connect", "count": (_TIMES.get(n[-1]) or int(n[-1])) if n else None, "account": a[-1] if a and a[-1] not in ("my", "this", "same", "some", "linkedin", "that") else "", "today": bool(re.search(r"\b(?:today|aaj)\b", low))}
+
 def diverts(raw): return bool(re.match(_DIVERT, _plain(raw), re.I))
 def is_no(raw): return bool(NO.fullmatch(_plain(raw))) or is_stop(raw)
 def addressed(raw): return bool(re.search(r"\bjarvis\b", romanise(raw), re.I))
@@ -162,6 +197,11 @@ def parse(raw):
     if re.fullmatch(r"(?:quit|exit|shut ?down|band karo)(?: down)? (?:jarvis|yourself|everything|the orb|orb)|(?:jarvis )?(?:quit|exit|shut ?down)", plain) \
             or re.fullmatch(r"(?:close|turn off|switch off|stop running|band ho ja\w*|band kar\w*)(?: (?:yourself|yourself down|jarvis|the orb|khud ko))|(?:turn|switch|shut|close) yourself (?:off|down)|(?:jarvis |khud ko |tum )?band ho ja\w*", re.sub(r"\s+", " ", raw.lower()).strip(" .!?,")):
         return {"kind": "quit"}
+    if frees(raw): return {"kind": "free", "on": True}
+    if re.fullmatch(r"(?:always |please )?ask me (?:first|before (?:you )?(?:do|click|send)(?:ing)? (?:anything|everything|connection requests|requests))", plain): return {"kind": "free", "on": False}
+    job = connecting(raw)
+    if job: return job
+    if re.fullmatch(r"(?:open|show|go to|kholo)(?: me)? (?:my |the |that )?(?:leads? |outreach |google |linkedin )*(?:spread ?)?sheets?(?: again| kholo)?", low) and "google sheets" not in low: return {"kind": "sheet"}
     if not low:
         return {"kind": "hello"} if re.search(r"\b(?:hi|hello|hey|yo|jarvis)\b", plain) else None
 
