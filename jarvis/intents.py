@@ -93,6 +93,11 @@ def _plain(raw):
 
 def is_stop(raw): return bool(STOP.fullmatch(re.sub(r"^(?:(?:hey|ok|okay|no) )?jarvis ", "", _plain(raw), flags=re.I)))
 def is_yes(raw): return bool(YES.fullmatch(_plain(raw)))
+def yes_and(raw):
+    """'Yes, share it to Arjun' -> 'share it to Arjun'. '' if it isn't a yes, or takes it back."""
+    m = re.match(r"(?:yes|yeah|yep|yup|sure|haan?|go ahead)\b\s+(?:and |aur |please |bro |jarvis )*(.+)", _plain(raw), re.I)
+    return m.group(1) if m and not re.search(r"\b(?:but|not|no|don'?t|wait|nahi|mat|lekin|except|instead|change|stop|cancel|first|pehle)\b", m.group(1), re.I) else ""
+def diverts(raw): return bool(re.match(_DIVERT, _plain(raw), re.I))
 def is_no(raw): return bool(NO.fullmatch(_plain(raw))) or is_stop(raw)
 def addressed(raw): return bool(re.search(r"\bjarvis\b", romanise(raw), re.I))
 
@@ -195,6 +200,16 @@ def parse(raw):
 
     if re.fullmatch(r"(?:clear|remove|erase|hide|get rid of) (?:the |all |all the |my |your )*(?:drawings?|annotations?|markings?|marks)(?: (?:on|from) (?:the |my )?screen)?", low):
         return {"kind": "undraw"}
+
+    # what it has learnt, and jobs that go on until "stop"
+    if re.fullmatch(r"(?:what|kya)(?: all)? (?:have|did|do) you (?:learn(?:ed|t)?|know how to do)(?: so far| from me| yet| by yourself)*|(?:tell me |show me )?what you(?:'ve| have)? learn(?:ed|t)", low): return {"kind": "learned", "op": "tell"}
+    if re.fullmatch(r"(?:forget|delete|clear|erase|wipe) (?:everything |all |all of |what(?:ever)? |the things )*(?:that )?(?:you(?:'ve| have)? learn(?:ed|t)|your (?:memory|learning|lessons))(?: so far| from me)?", low): return {"kind": "learned", "op": "forget"}
+    m = re.fullmatch(r"(?:keep (?:on )?|continuously |automatically |auto ?)(?:scroll|swip|go|chang|play|watch)(?:p?ing|e|ing)?(?: (?:through|on|to|down|the|my|instagram|youtube|next))* (?:reels?|shorts)(?: (?:on|in) (?:instagram|youtube))?(?: every (\w+) sec(?:ond)?s?)?(?: (?:until|till|unless|jab tak)\b.*| continuously| forever| automatically)?", low)
+    if m:
+        n = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen".split())} | {"twenty": 20, "thirty": 30, "sixty": 60}
+        return {"kind": "repeat", "every": int(m.group(1)) if (m.group(1) or "").isdigit() else n.get(m.group(1))}
+    m = re.fullmatch(r"(?:close|quit|exit|band karo) (?:down )?(?:all|every|sab|saare)(?: of)?(?: (?:the|my|other|open|running))* ?(?:apps?|applications?|programs?|apps? band karo)?(?: (?:except|but|other than|apart from)(?: for)? (?:the |my )?(.+))?", low)
+    if m and re.search(r"app|prog", low): return {"kind": "close_all", "keep": m.group(1) or ""}
 
     # scrolling, typing, shortcuts
     if re.fullmatch(r"(?:again|once more|(?:a (?:little |bit )?|little |some )?more|keep going|aur|thoda aur|phir se)", low): return {"kind": "more"}

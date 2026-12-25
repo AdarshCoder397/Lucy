@@ -1,7 +1,6 @@
 """The visible Jarvis cursor and drawings, shown by the small `overlay` program above every window."""
 from __future__ import annotations
 import json, math, subprocess, threading, time
-from . import hands
 from .config import BASE
 
 _lock, _p, _pos = threading.Lock(), None, [855.0, 450.0]
@@ -19,12 +18,12 @@ PACES = {"fast": .8, "balanced": 1.15, "deliberate": 2.0}
 pace = PACES["fast"]
 
 def move(x, y) -> float:
-    """Glide there. Returns the seconds the glide takes: it grows gently with distance, like a hand does."""
-    _pos[:] = hands.pointer() or _pos
+    """Glide there. Returns the seconds the glide takes: it grows gently with distance, like a hand does. The user's own mouse stays where it is."""
     d = math.hypot(x - _pos[0], y - _pos[1]); _pos[:] = [x, y]
-    ms = 0 if d < 2 else min(640, 170 + 12 * d ** .5) * pace
+    ms = 0 if d < 2 else min(460, 120 + 9.5 * d ** .5) * pace
     send(op="move", x=x, y=y, ms=ms); return ms / 1000
 
+def tap(): send(op="click", x=_pos[0], y=_pos[1])
 def position(): return tuple(_pos)
 def running(): return _p is not None and _p.poll() is None
 

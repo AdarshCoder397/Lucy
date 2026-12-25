@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime, re, subprocess, time
 from pathlib import Path
 from urllib.parse import quote_plus
-from . import browser, critical, cua, hud, intents, overlay, screen, whatsapp as wa
+from . import browser, critical, cua, hud, intents, learn, overlay, screen, whatsapp as wa
 from .config import SESSION, load, save
 
 RISKY = re.compile(r"\b(?:send|post|publish|submit|delete|remove|erase|trash|discard|pay|buy|purchase|order|checkout|check out|subscribe|transfer|"
@@ -29,7 +29,7 @@ def ask_send(chat, text, cfg, cancel):
     if cfg["confirm_sends"] == "inexact" and chat["exact"]:
         return wa.send(chat, text, cancel)
     pending.ask("confirm", (f"send to {chat['say']}", lambda c: wa.send(chat, text, c)))
-    return f"Send “{text[:80]}” to {chat['say']}? Say yes or no."
+    return f"Send “{text[:80]}” to {chat['say']}?"
 
 def click(target, button="left", clicks=1, cancel=None, escalate=False):
     hit = shown_again(cancel, target)
@@ -39,7 +39,7 @@ def click(target, button="left", clicks=1, cancel=None, escalate=False):
     kind = critical.needs_yes(hit.get("whole", hit["text"]), hud.said_now(), hit.get("role", ""))
     if kind:
         pending.ask("confirm", (f"click {hit['text'][:30]}", lambda c: click_at(hit, button, clicks, c)))
-        return f"Should I click {hit['text'][:40]}? Yes or no."
+        return f"Should I click {hit['text'][:40]}?"
     return click_at(hit, button, clicks, cancel)
 
 def shown_again(cancel=None, name=None, within=180):
@@ -61,13 +61,17 @@ def shown_again(cancel=None, name=None, within=180):
     if lines and far(lines[0]) < 60: return lines[0]
     return {"text": s["text"], "cx": s["cx"], "cy": s["cy"]} if time.monotonic() - s["at"] < 45 else None      # an icon without any name
 
+PRESS = {"Button", "Link", "MenuItem", "MenuButton", "CheckBox", "RadioButton", "Tab", "Switch", "DisclosureTriangle"}       # pressed by their handle; anything else gets a real click
+
 def click_at(hit, button, clicks, cancel):
     link = hit.get("url", "").startswith("http") and "#" not in hit["url"] and button == "left" and clicks == 1
     was = screen.front()["title"] if link else ""
-    err = cua.click_xy(hit["cx"], hit["cy"], cancel, button, clicks)
+    direct = hit.get("token") and hit.get("role") in PRESS and button == "left" and clicks == 1 and not hit.get("by_mouse")
+    err = cua.press(hit, cancel) if direct else "mouse"
+    if err: err = cua.click_xy(hit["cx"], hit["cy"], cancel, button, clicks)
     if err: return "The click was refused."
     if link and not followed(was, hit, cancel):                  # the page didn't move: press that exact link instead of a spot on the screen
-        cua.overlay.send(op="click"); cua.hands.mark()
+        cua.overlay.tap(); cua.hands.mark()
         r = cua.fast.call("click", pid=hit["pid"], window_id=hit["window_id"], element_token=hit["again"]) if hit.get("again") else {"error": "gone"}
         if cua.refused(r) or not followed(was, hit, cancel): return f"The link “{hit['text'][:35]}” was clicked, but the page didn't change."
     return f"Clicked {hit['text'][:35]}."
@@ -187,13 +191,24 @@ def run(i, cfg, cancel, escalate=False) -> str:
             return "I'm not sure what to click."
         kind = critical.needs_yes(hit["text"], hud.said_now(), hit.get("role", ""))
         if kind:
-            pending.ask("confirm", (f"click {hit['text'][:30]}", lambda c: click_at(hit, i["button"], i["clicks"], c))); return f"Should I click {hit['text'][:40]}? Yes or no."
+            pending.ask("confirm", (f"click {hit['text'][:30]}", lambda c: click_at(hit, i["button"], i["clicks"], c))); return f"Should I click {hit['text'][:40]}?"
         return click_at(hit, i["button"], i["clicks"], cancel)
     if k == "click": return click(i["target"], i["button"], i["clicks"], cancel, escalate)
     if k == "open":
         if escalate and i["app"] == "System Settings" and cua.front_app().get("name") not in ("Finder", "System Settings", None) and not re.search(r"\bsystem\b|\bmac\b|preferences", hud.said_now(), re.I):
             raise Unsure("'settings' can mean the app they are using or talking about (cmd+comma opens those) or the Mac's own. Go by the conversation; if nothing was said about an app, open System Settings.")
         return open_app(i["app"], cancel)
+    if k == "close_all":
+        keep = [a for a in (intents.match_app(x) for x in re.split(r",|\band\b|\baur\b", i["keep"])) if a]
+        if i["keep"] and not keep: raise Unsure(f"the user wants every app closed except “{i['keep']}”, but that isn't an app Jarvis knows.")
+        todo = [a for a in cua.running_apps() if a != "Finder" and a not in keep]; left = []
+        for a in todo:
+            cua.check(cancel)
+            if not _osa(f'quit app "{a}"'): left.append(a)
+        return "Nothing else is open." if not todo else f"Closed {len(todo) - len(left)} app{'s' * (len(todo) - len(left) != 1)}." + (f" {', '.join(left)} didn't close." if left else "")
+    if k == "learned":
+        if i["op"] == "tell": return hud.Loud(learn.memory.describe())
+        learn.memory.forget(); return hud.Loud("Done, I've forgotten all of it.")
     if k == "close": return f"Closing {i['app']}." if _osa(f'quit app "{i["app"]}"') else f"{i['app']} didn't close."
     if k == "url":
         q = i.get("query")
@@ -247,5 +262,5 @@ def answer_pending(text, cfg, cancel):
     if kind == "confirm":
         if intents.is_yes(text): return data[1](cancel)
         pending.ask(kind, data)
-        return f"Should I {data[0]}? Yes or no."
+        return f"Should I {data[0]}?"
     return ask_send(data, intents.message_body(text), cfg, cancel)

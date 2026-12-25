@@ -2,7 +2,7 @@
 from __future__ import annotations
 import difflib, json, os, re, subprocess, tempfile, time
 from .config import OCR_BIN
-from .cua import cli, fast, window, front_app, glide, click_xy, check, pause, refused, screen_size
+from .cua import cli, fast, window, front_app, glide, click_xy, check, pause, refused, screen_size, screens, screen_at, screen_of
 
 def capture(path, size=2200) -> dict:
     return fast.call("get_desktop_state", screenshot_out_file=path, max_image_dimension=size)
@@ -13,7 +13,11 @@ def ocr(sharp=False, cancel=None, keep=None) -> list:
     check(cancel)
     fd, tmp = tempfile.mkstemp(suffix=".png", prefix="jarvis_"); os.close(fd)
     try:
-        cap = capture(tmp, 0 if sharp else 2200)
+        pid, wid, win = window(); b, dx, dy = win.get("bounds"), 0, 0
+        if wid and b and screen_of(b) != screens()[0]:          # the full picture shows only the main screen, so photograph the window itself
+            cap = fast.call("get_window_state", pid=pid, window_id=wid, include_accessibility_tree=False, display_only=True, screenshot_out_file=tmp, max_image_dimension=0 if sharp else 2200)
+            b = cap.get("window_bounds") or b; dx, dy = b["x"], b["y"]; cap = {**cap, "screen_width": b["width"], "screen_height": b["height"]}
+        else: cap = capture(tmp, 0 if sharp else 2200)
         if refused(cap) or os.path.getsize(tmp) == 0:
             raise RuntimeError("I couldn't capture the screen: " + (refused(cap) or "empty picture"))
         check(cancel)
@@ -28,7 +32,10 @@ def ocr(sharp=False, cancel=None, keep=None) -> list:
             with open(tmp, "rb") as a, open(keep, "wb") as b:
                 b.write(a.read())
         check(cancel)
-        return json.loads(out.stdout)["lines"]
+        lines = json.loads(out.stdout)["lines"]
+        if dx or dy:
+            for l in lines: l.update(x=l["x"] + dx, y=l["y"] + dy, cx=l["cx"] + dx, cy=l["cy"] + dy, words=[[q[0], q[1] + dx, q[2] + dy, *q[3:]] for q in l.get("words") or []])
+        return lines
     finally:
         os.unlink(tmp)            # screenshots are never left behind
 
@@ -139,7 +146,7 @@ def snap(x, y, cs, reach=9):
         if d < far or (d == far == 0 and c["w"] * c["h"] < best_["w"] * best_["h"]): best_, far = c, d
     return best_
 
-def appear(query, cancel=None, patience=1.4):
+def appear(query, cancel=None, patience=1.4, least=.45):
     """A control named ahead of time, as soon as the changing window shows it. None once the window is still without it. (Idea from OsmoDive.)"""
     t0, old = time.monotonic(), None
     while time.monotonic() - t0 < patience:
@@ -147,7 +154,7 @@ def appear(query, cancel=None, patience=1.4):
         if now == old:                                  # two readings agree, so nothing is still moving
             hit = next((c for c in cs if score(query, c["text"]) >= .99 and c["role"] != "StaticText"), None)
             if hit: return {**settled(hit, cancel), "twins": twins(hit, cs)}
-            if time.monotonic() - t0 > .45: return None
+            if time.monotonic() - t0 > least: return None
         old = now; pause(.07, cancel)
     return None
 
@@ -198,13 +205,13 @@ def everywhere(query, cancel=None, most=12):
 
 def place(x, y):
     """Where on the screen that is, in words."""
-    w, h = screen_size(); v = "top" if y < h / 3 else "bottom" if y > h * 2 / 3 else ""; s = "left" if x < w / 3 else "right" if x > w * 2 / 3 else ""
+    x0, y0, w, h = screen_at(x, y); x, y = x - x0, y - y0; v = "top" if y < h / 3 else "bottom" if y > h * 2 / 3 else ""; s = "left" if x < w / 3 else "right" if x > w * 2 / 3 else ""
     return f"at the {v} {s}".rstrip() if v and s else f"at the {v}" if v else f"on the {s}" if s else "in the middle"
 
 def region_lines(lines, region):
-    w, h = screen_size()
-    keep = {"top": lambda l: l["cy"] < h * .35, "bottom": lambda l: l["cy"] > h * .65, "left": lambda l: l["cx"] < w * .45,
-            "right": lambda l: l["cx"] > w * .55, "middle": lambda l: h * .28 < l["cy"] < h * .72}.get(region, lambda l: True)
+    x0, y0, w, h = screen_of(window()[2].get("bounds"))
+    keep = {"top": lambda l: l["cy"] - y0 < h * .35, "bottom": lambda l: l["cy"] - y0 > h * .65, "left": lambda l: l["cx"] - x0 < w * .45,
+            "right": lambda l: l["cx"] - x0 > w * .55, "middle": lambda l: h * .28 < l["cy"] - y0 < h * .72}.get(region, lambda l: True)
     return [l for l in lines if keep(l) and len(l["text"]) > 2]
 
 def describe(region=None, cancel=None) -> str:

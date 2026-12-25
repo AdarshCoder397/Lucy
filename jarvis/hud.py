@@ -19,7 +19,7 @@ def wants_answer(said): return bool(_ANSWER.search(re.sub(r"^(?:can|could|will|w
 def loud(msg, said="", talk="answers"):
     """Whether a built-in command's result is spoken."""
     if isinstance(msg, (Quiet, Loud)): return isinstance(msg, Loud) or talk == "all"
-    return talk == "all" or msg.rstrip().endswith("?") or bool(re.search(r"yes or no\.?$", msg, re.I)) or trouble(msg)
+    return talk == "all" or msg.rstrip().endswith("?") or trouble(msg)
 
 def bind(cancel, said=""):
     _me.cancel, _me.said = cancel, said

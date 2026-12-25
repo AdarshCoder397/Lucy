@@ -5,11 +5,11 @@ Only the user's own words count, never text on the screen.
 """
 import re, urllib.parse
 
-ALWAYS = re.compile(r"\b(?:send(?: now)?|bhejo|pay(?: now)?|buy(?: now)?|purchase|place (?:the |your )?order|order now|check ?out|subscribe|donate|transfer|uninstall|factory reset|erase all|empty (?:the )?(?:trash|bin)|delete (?:permanently|forever|account|all)|permanently|deactivate|"
+ALWAYS = re.compile(r"\b(?:send(?: now)?|bhejo|pay(?: now)?|buy(?: now)?|purchase|place (?:the |your )?order|order now|check ?out|subscribe (?:and|&) pay|donate|transfer|uninstall|factory reset|erase all|empty (?:the )?(?:trash|bin)|delete (?:permanently|forever|account|all)|permanently|deactivate|"
                     r"allow|authori[sz]e|grant)\b", re.I)
-SAID = {"post": r"post|publish|share|tweet|upload|daal|publish", "submit": r"submit|apply|register|book|file", "delete": r"delete|remove|erase|trash|bin|clear|discard|reset|hata\w*|mita\w*|nikal\w*|get rid",
+SAID = {"subscribe": r"subscribe|follow|join|sub", "post": r"post|publish|share|tweet|upload|daal|publish", "submit": r"submit|apply|register|book|file", "delete": r"delete|remove|erase|trash|bin|clear|discard|reset|hata\w*|mita\w*|nikal\w*|get rid",
         "connect": r"connect|invite|follow|request|add", "log out": r"(?:log|sign) ?out", "install": r"install|update|download|get", "book": r"book|call|reserve", "agree": r"agree|accept|sign up|join|register"}
-ASK = re.compile(r"\b(?:(?P<post>post(?! ?(?:s|office|code))|publish|tweet)|(?P<submit>submit)|(?P<delete>delete|erase|remove|move to (?:trash|bin)|trash|discard|don'?t save|reset|overwrite|format disk)|(?P<connect>connect|invite|unfollow|block|report)|"
+ASK = re.compile(r"\b(?:(?P<post>(?<!share )(?<!save )(?<!like )(?<!this )(?<!view )(?<!open )post(?! ?(?:s\b|office|code|by\b))|publish|tweet)|(?P<subscribe>subscribe)|(?P<submit>submit)|(?P<delete>delete|erase|remove|move to (?:trash|bin)|trash|discard|don'?t save|reset|overwrite|format disk)|(?P<connect>connect|invite|unfollow|block|report)|"
                  r"(?P<logout>sign out|log ?out)|(?P<install>install)|(?P<book>book now|confirm booking|call|facetime)|(?P<agree>i agree|agree))\b", re.I)
 CONTROL = {"Button", "MenuItem", "MenuButton", "PopUpButton", "CheckBox", "RadioButton", "Switch", ""}
 

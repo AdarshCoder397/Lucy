@@ -6,7 +6,7 @@ planning loop stays inside Antigravity. Its own tools are blocked in this sessio
 """
 from __future__ import annotations
 import base64, collections, datetime, glob, json, os, queue, re, secrets, shutil, socket, subprocess, tempfile, threading, time
-from . import actions, browser, critical, cua, hud, intents, overlay, planner, screen, whatsapp as wa
+from . import actions, browser, critical, cua, hud, intents, learn, overlay, planner, screen, whatsapp as wa
 from .brain import BrainDown, BrainError, EDITORS, TERMINAL_APPS, Voice, asked_for
 from .config import BASE, HINTS, ROUTES, instructions, write_atomic
 from .cua import Cancelled, check
@@ -42,7 +42,11 @@ HOW TO ACT
 - For web searches open https://www.google.com/search?q=... or https://www.youtube.com/results?search_query=... directly.
 - Use draw for anything to be written or shown on the screen itself: "write that in red" when no app is meant, circles, arrows, ideas, checklists. To restyle a drawing, send its id and only what changes, not its position. Tick off checklist items as you finish them.
 - In your last tool call, put your closing sentence in "say", and leave out look_after. It is spoken the moment the steps succeed, which saves the user several seconds. "say" may only report what you did. If the user wants a result from the screen (a calculation, a search, what something says), use look_after with no "say", read it from what comes back, then answer.
-- When a tool says it was said to the user, end your turn at once with no text.
+- When a tool says it was said to the user, end your turn at once with just the word ok.
+
+- FINISH THE MISSION. Hold on to what the user asked for until it is really done. If one way fails, try another: the exact name from the list, a shortcut, a menu, x and y from look, or the web version. Only stop when you have run out of ways, and then say what blocked you.
+- For anything that should go on until the user says stop ("keep going to the next reel", "keep refreshing"), use keep_doing once. Never repeat it yourself with waits.
+- WHAT YOU LEARNT BEFORE lists hints from earlier requests. Prefer them, but the screen decides.
 
 HOW TO TALK
 - Your text is spoken aloud. Talk like a person: one short, natural sentence, contractions, no markdown, no lists, no "task completed" language. Vary your wording. Two sentences only when a question deserves it.
@@ -71,7 +75,7 @@ class Guess:
     def __init__(self, text): self.text, self.at, self.ready, self.go, self.turn, self.real, self.dead, self.notes = text, time.monotonic(), threading.Event(), threading.Event(), None, None, False, 0
     def handler(self, name, args):
         self.go.wait(12)
-        return self.real(name, args) if self.real and not self.dead else "Refused: this request was cancelled. Stop now and reply with nothing."
+        return self.real(name, args) if self.real and not self.dead else "Refused: this request was cancelled. Stop now and reply with just the word ok."
 
 class Pool:
     """Two Antigravity conversations that take turns: while one winds up its last answer, the other is free for the next request."""
@@ -220,7 +224,7 @@ class AntigravityAgent:
                 else:
                     with self.one:
                         h = self.turns[0].handler if self.turns else None
-                        res = h(str(d.get("name")), d.get("args") if isinstance(d.get("args"), dict) else {}) if h else "Refused: this request was cancelled. Stop now and reply with nothing."
+                        res = h(str(d.get("name")), d.get("args") if isinstance(d.get("args"), dict) else {}) if h else "Refused: this request was cancelled. Stop now and reply with just the word ok."
                 c.sendall(json.dumps({"result": res}).encode() + b"\n")
             except (OSError, ValueError, AttributeError, IndexError): pass
 
@@ -249,11 +253,22 @@ class Ask(Exception):
     def __init__(self, what, fn): self.what, self.fn = what, fn
 class Fail(Exception): pass
 
+GAVE_UP = re.compile(r"\b(?:i|we) (?:still )?(?:can'?t|cannot|couldn'?t|could not|wasn'?t able|was not able|am not able|don'?t see|can'?t seem|didn'?t find)\b|\bi'?m (?:stuck|unable|not able)\b|\bi got stuck|\bunable to\b|\b(?:didn'?t|doesn'?t) (?:seem to )?work\b|nahi (?:mila|ho (?:raha|paya|saka))|नहीं (?:मिल|हो (?:रहा|पाया|सका))", re.I)
+OFF_LIMITS = re.compile(r"won't type it|password|passcode|not asked|safety stop|only ask|by yourself|sign in|log ?in", re.I)
+
+def home_of(b):
+    """What positions 0-1000 are measured on: the main screen, or for a window on another screen the window itself, which is what its picture shows."""
+    main = cua.screens()[0]
+    return main if not b or cua.screen_of(b) == main else (b["x"], b["y"], b["width"], b["height"])
+
 class AgentBrain:
+    home, PUSHES, repeat = None, 2, None
     MAX_CALLS, MAX_PLANNED = 14, 40
     def __init__(self, cfg, provider):
         self.cfg, self.p, self.last, self.said, self.notes, self.calls, self.log = cfg, provider, 0.0, "", [], 0, []
         self.guess, self.did, self.due = None, [], collections.deque()
+        self.trace, self.odd, self.failed, self.idle_hands, self.pushes, self.held_back, self.started, self.before_app = [], False, [], False, 0, "", 0.0, ""      # for learning and for not giving up
+        self.last_wish = ""
         self.keep = False
         self.plan, self.ahead, self.total, self.nudged, self.replans, self.misses = "", None, 0, False, 0, 0
         self.wish, self.agreed, self.nagged, self.acted, self.quiet = "", set(), False, False, None        # the user's own words for this job; what they said yes to; whether anything was done
@@ -282,10 +297,10 @@ class AgentBrain:
 
     # ---- what the brain is shown ----
     @staticmethod
-    def _norm(x, y): w, h = cua.screen_size(); return round(x / w * 1000), round(y / h * 1000)
+    def _norm(x, y): x0, y0, w, h = AgentBrain.home or cua.screens()[0]; return round((x - x0) / w * 1000), round((y - y0) / h * 1000)
     @staticmethod
     def _point(x, y):
-        w, h = cua.screen_size(); return max(2, min(w - 2, float(x) / 1000 * w)), max(2, min(h - 2, float(y) / 1000 * h))
+        x0, y0, w, h = AgentBrain.home or cua.screens()[0]; return x0 + max(2, min(w - 2, float(x) / 1000 * w)), y0 + max(2, min(h - 2, float(y) / 1000 * h))
     def view(self, cancel, lines=None, limit=70):
         """The front window in words. Names and labels come straight from macOS, which is quick; text is read from a picture only when they say too little."""
         got = {"lines": lines or []}
@@ -294,7 +309,7 @@ class AgentBrain:
             except (RuntimeError, Cancelled): pass
         t = threading.Thread(target=read, daemon=True) if lines is None and self.sparse.get(self.seen_app, True) else None
         if t: t.start()                             # the app in front needed the picture last time: do both at once
-        a = screen.front(); key = self.seen_app = a["app"]
+        a = screen.front(); key = self.seen_app = a["app"]; AgentBrain.home = home_of(a["bounds"])
         every = screen.controls(a); cs = [c for c in every if c["role"] not in ("StaticText", "Heading", "Image")]; cs = sorted(cs, key=lambda c: c["role"] == "RadioButton")[:110]        # a page's links before the browser's tabs
         words = [c for c in every if c["role"] in ("StaticText", "Heading")]
         if lines is None:
@@ -320,12 +335,21 @@ class AgentBrain:
         """Returns the final sentence, already spoken. '' means it was not meant for Jarvis."""
         if not ambient: hud.status("PROCESSING", "Thinking…", text, detail="thinking")
         g, self.guess = self.guess, None
+        if not (steer or self.keep or ambient):
+            if self.last_wish: (learn.memory.blame if planner.complaint(text) or intents.is_no(text) or re.match(r"(?:no|nahi|undo|not that|wrong)\b", text.strip(), re.I) else learn.memory.trust)(self.last_wish); self.last_wish = ""
+            done = self.from_memory(text, cancel)
+            if done is not None:
+                if g: self.drop_guess(g)
+                return done
         if g and (steer or same(g.text) != same(text) or g.dead or g.notes != len(self.notes) or time.monotonic() - g.at > 8): self.drop_guess(g); g = None
         if not (steer or self.keep): self.plan = ""              # a correction, a yes, or another brain taking over keeps the plan
         keep, self.keep = self.keep, False
         done = self.did if keep else []                          # another brain is taking over: what was done still counts
         self.wish = (self.wish + " " + text)[-1200:] if keep or steer else text
         if not keep: self.agreed, self.nagged, self.acted = set(), False, False
+        if not (keep or steer): self.trace, self.odd, self.failed, self.pushes, self.started, self.before_app = [], bool(self.before or self.notes and "already did this part" in self.notes[-1]), [], 0, time.monotonic(), cua.front_app().get("name", "")
+        elif steer: self.odd = True
+        self.idle_hands = False; self.held_back = ""
         if not keep: self.found.clear(); self.spoken = ""; self.level = self.judge(text); self.wrong = self.wrong + 1 if planner.complaint(text) else 0
         elif self.level < planner.HARD: self.level = max(self.level, planner.MEDIUM if done else self.level)
         self.said, self.calls, self.did, self.total, self.nudged, self.replans, self.misses = text, 0, done, planner.steps(self.plan), False, 0, 0
@@ -334,7 +358,7 @@ class AgentBrain:
         offered = {t["name"] for t in TOOLS}
         def handler(name, args):
             hud.bind(cancel)
-            if question: return "You have already answered. End your turn now with no text."
+            if question: return "You have already answered. End your turn now: reply with just the word ok."
             if name not in offered: return f"Unknown tool {name}."
             self.calls += 1
             if self.calls > (self.MAX_PLANNED if self.plan else self.MAX_CALLS): return "Limit reached. Stop and tell the user where you got to."
@@ -343,16 +367,17 @@ class AgentBrain:
                 self.wait_for_talk(cancel); new = self.news()
                 if new: return "NOT RUN. " + new
                 if name not in ("look", "make_plan", "ask_user"): self.acted = True
+                if name not in ("do_steps", "look", "make_plan"): self.odd = True          # only plain steps can be learnt
                 res, ask = getattr(self, "t_" + name)(args, cancel)
                 self.found.append(f"{name}: " + re.sub(r"\s+", " ", str(res["text"] if isinstance(res, dict) else res))[:260])
                 new = self.news()
                 if new and not actions.pending.kind: return (json.dumps(res["text"]) if isinstance(res, dict) else str(res)) + "\n" + new
-            except Cancelled: return "The user cancelled this. Stop now and reply with nothing."
+            except Cancelled: return "The user cancelled this. Stop now and reply with just the word ok."
             except wa.Stop as e: return str(e)
             except Exception as e: print("tool", name, type(e).__name__, e, flush=True); return f"That failed: {type(e).__name__}."
             if ask is None: return res
             self.active = False; question.append(ask); self.report = name != "ask_user" and not actions.pending.kind; voice.q.put(ask)              # say it at once, while the brain winds up
-            return "Said to the user. End your turn now with no text."
+            return "Said to the user. End your turn now: reply with just the word ok."
         notes = self.notes; p, self.ahead = self.ahead, None
         if p and (steer or ambient or p.dead or same(p.text) != same(text) or time.monotonic() - p.at > 20): p.drop(); p = None
         if not steer and not ambient and not self.plan and (p or (self.level >= planner.HARD and self.can_plan())):
@@ -387,12 +412,17 @@ class AgentBrain:
                         if not self.steers: self.active = False; break
                     new = self.news(); voice.finish(); self.record(agent, text, strip(buf).strip()); agent.forget_pictures()      # said too late for a tool: carry straight on
                     return self.ask(new.split(": ", 1)[1].split("\n")[0], cancel, steer="You were working on: " + text)
-                if isinstance(x, Exception): raise x
+                if isinstance(x, Exception):
+                    if question: break                            # it was already said; how it winds up doesn't matter
+                    raise x
                 if question: continue
                 buf += x; k = ignored(buf)
                 if not "IGNORE".startswith(k[:6]) and not re.search(r"[*`_\[]", buf): voice.feed(strip(buf), False)
         except (Cancelled, BrainError) as e:
             self.active = False; agent.drop(turn); voice.q.put(None)
+            if isinstance(e, BrainError) and not isinstance(e, BrainDown) and not question and self.pushes < self.PUSHES and not ambient:        # a hiccup: the mission goes on
+                self.pushes += 1; print("retrying after:", e, flush=True); self.notes = notes + self.notes; self.keep = True; self.spoken = (self.spoken + " " + strip(buf)).strip()
+                return self.ask(self.said, cancel, False, self.handover() or steer)
             if not isinstance(e, BrainDown) or question or not hasattr(self.p, "down"): raise
             new = self.p.down(agent.name, e)                 # raises if no other brain can take over
             hud.status("PROCESSING", f"Switching to {new}", text, detail="thinking")
@@ -401,15 +431,77 @@ class AgentBrain:
             return self.ask(self.said, cancel, ambient, steer + self.handover() if steer else self.handover())
         self.route(agent, began, first)
         if not turn.done: agent.drop(turn)
-        if question: voice.finish(); self.record(agent, text, question[0]); return question[0]
+        if question: voice.finish(); self.record(agent, text, question[0]); self.learn(text, self.report and not actions.pending.kind); return question[0]
         if ignored(buf) == "IGNORE": voice.finish(); return ""
         if showed and overlay.shown is showed and not ambient: overlay.forget()                  # the talk has moved on, so "that" is no longer the old highlight
         final = strip(buf).strip(); voice.feed(buf[:voice.sent] + strip(buf)[voice.sent:], True); voice.finish()
+        why = "" if ambient else self.unfinished(final)
+        if why and self.may_push():                              # not done yet: say nothing and go on with the same mission
+            self.pushes += 1; hud.status("PROCESSING", "Trying another way", text, detail="thinking"); agent.forget_pictures(); self.record(agent, text, final); self.keep = True
+            wish = self.wish; r = self.ask(text, cancel, steer=f"The mission is still: {wish[:600]}\nIt is not done. {why} Don't report back yet: try a different way now, and check it with look_after. If look shows it is in fact done, or you have really run out of ways, say so in one sentence."); self.wish = wish; return r
+        if self.held_back and why: hud.speak(final, text, cancel)
+        self.learn(text, not why)
         self.record(agent, text, final); agent.forget_pictures()
         return final or "Done."
     report = False
+    # ---- not giving up, and learning from it ----
+    def may_push(self): return self.pushes < self.PUSHES and time.monotonic() - self.started < 75
+    def unfinished(self, final):
+        """Why the request isn't done yet, or ''."""
+        if not self.calls or OFF_LIMITS.search(final + " " + " ".join(self.found)): return ""
+        if GAVE_UP.search(final): return f"You said: “{final[:200]}”."
+        if self.idle_hands: return "The last clicks changed nothing on the screen, so you can't say it worked."
+        return ""
+    def learn(self, text, good):
+        """After a request: keep the steps that did it, or note what went wrong so it can be thought about later."""
+        if not self.cfg.get("learn", True): return
+        app = self.before_app
+        if good and self.trace and not self.odd and not self.agreed:
+            if learn.memory.keep(self.wish, app, self.trace[:], time.monotonic() - self.started): self.last_wish = self.wish
+        if not good and self.acted: learn.memory.trouble(self.wish, app, "; ".join(self.failed)[-400:] + " Ended without success. " + " | ".join(self.found)[-200:])
+        elif len(self.failed) >= 2: learn.memory.trouble(self.wish, app, "It took several tries: " + "; ".join(self.failed)[-300:] + ". In the end it was done with: " + json.dumps(self.trace, ensure_ascii=False)[:300])
+    def from_memory(self, text, cancel):
+        """Do a request that is known by heart. None if it isn't, or if it no longer works, in which case the brain gets it."""
+        r = learn.memory.recipe(text, cua.front_app().get("name", "")) if self.cfg.get("learn", True) else None
+        if not r: return None
+        t0 = time.monotonic(); self.said = self.wish = text; self.did, self.trace, self.failed, self.agreed, self.plan, self.total, self.calls = [], [], [], set(), "", 0, 0
+        self.steers.clear(); self.active, self.acted, self.report, self.hold = True, True, False, 0.0
+        if self.before: first, self.before = self.before, None; first(cancel)
+        st = {}
+        try:
+            res, question = self.run_steps([dict(s) for s in r["steps"]], False, cancel, st)
+            dead = not question and not st.get("steered") and "FAILED" not in res and self.unchanged(st, cancel)
+        finally: self.active = False
+        if question: self.record_plain(text, question); hud.speak(question, text, cancel); return question
+        if st.get("steered") or "FAILED" in res or dead:
+            new = self.news()
+            if not new: learn.memory.blame(text)
+            self.notes.append("Jarvis tried this from memory first: " + (res if not dead else res + " Nothing changed on the screen.")[:500] + " Go on from here." + (" " + new if new else "")); return None
+        learn.memory.used(text, time.monotonic() - t0); self.record_plain(text, "Done."); self.last_wish = text; self.notes.append(f"The user said “{text[:120]}” and Jarvis did it directly: {'; '.join(self.did)[:200]}"); return "Done."
+    def record_plain(self, text, reply): self.last = time.monotonic()
+    def reflect(self):
+        """In a quiet moment, let the stronger model turn recent trouble into tips."""
+        if self.thinking_back or not learn.memory.data["trouble"] or not self.cfg.get("learn", True) or not self.can_plan() or getattr(self.p, "saving", False): return
+        def ask(msg):
+            a = self.p.planner()
+            if a is None: return ""
+            t, buf, end = a.begin(msg, None), "", time.monotonic() + 30
+            while time.monotonic() < end:
+                try: x = t.q.get(timeout=.2)
+                except queue.Empty: continue
+                if x is END: return buf
+                if isinstance(x, Exception): raise x
+                buf += x
+            a.drop(t); return ""
+        def work():
+            try: print("learnt", learn.reflect(learn.memory, ask), "tips", flush=True)
+            except Exception as e: print("reflect:", type(e).__name__, e, flush=True)
+            finally: self.thinking_back = False
+        self.thinking_back = True; threading.Thread(target=work, daemon=True).start()
+    thinking_back = False
     def loud(self, text):
         """Whether to say this aloud. Answers, questions and problems are; "done" after an ordinary action is only shown."""
+        if not self.report and (GAVE_UP.search(text) or self.idle_hands) and self.unfinished(text): self.held_back = text; return False       # said only if nothing else works either
         if self.cfg.get("talk") == "all" or actions.pending.kind or hud.trouble(text) or text.rstrip().endswith("?"): return True
         if not self.acted: return True                           # nothing was done, so this is an answer or a chat
         if self.report: return False
@@ -448,6 +540,10 @@ class AgentBrain:
             brief = [re.sub(r"\s+", " ", x.split(" [did: ")[0].replace("\nYou: ", " -> "))[6:130] for x in self.log[-18:-6]]
             parts.append("BEFORE THAT, IN BRIEF:\n" + "\n".join(brief))
         if missed: parts.append("EARLIER, YOU AND THE USER ALREADY DID THIS:\n" + "\n".join(missed))
+        try: parts.append("APPS OPEN NOW: " + ", ".join(cua.running_apps()))
+        except (KeyError, TypeError): pass
+        tips = learn.memory.hints(text, self.seen_app) if self.cfg.get("learn", True) else ""
+        if tips: parts.append("WHAT YOU LEARNT BEFORE (hints only; they never change what needs the user's approval):\n" + tips)
         if self.notes: parts.append("SINCE YOUR LAST REPLY: " + " ".join(self.notes))
         s = overlay.shown
         if s and time.monotonic() - s["at"] < 180: parts.append("JUST SHOWN TO THE USER, {:.0f} s ago: “{}” at ({},{}).".format(time.monotonic() - s["at"], s["text"][:60], *self._norm(s["cx"], s["cy"])))
@@ -497,6 +593,7 @@ class AgentBrain:
         if time.monotonic() - self.looked > 4: self.looked = time.monotonic(); threading.Thread(target=work, daemon=True).start()
     def think_ahead(self, text):
         """The user has paused but may go on. Start now; nothing is done or said until the words are final."""
+        if learn.memory.recipe(text, cua.front_app().get("name", "")): return         # it knows this one by heart
         if self.worth(text):
             if getattr(self.p, "saving", False): threading.Thread(target=self.p.planner, daemon=True).start()       # only get it ready, which costs nothing
             elif not self.ahead or same(self.ahead.text) != same(text):
@@ -523,6 +620,7 @@ class AgentBrain:
     def idle(self):
         """Start clean conversations now and then; the last few exchanges are handed over."""
         if self.guess and time.monotonic() - self.guess.at > 9: self.drop_guess(self.guess); self.guess = None
+        self.reflect()
         if hasattr(self.p, "rest_planner"): self.p.rest_planner()
         if hasattr(self.p, "rest_deep"): self.p.rest_deep()
         for a in getattr(self.p, "agents", []):
@@ -560,7 +658,7 @@ class AgentBrain:
     def t_draw(self, a, cancel):
         if a.get("clear"): overlay.erase()
         for i in a.get("remove") or []: overlay.erase(str(i))
-        w, h = cua.screen_size(); out = []
+        x0, y0, w, h = self.home or cua.screens()[0]; out = []
         for n, d in enumerate((a.get("drawings") or [])[:30]):
             check(cancel); d = {k: v for k, v in d.items() if v is not None}; d.setdefault("id", f"d{len(overlay.items) + 1}"); kept = overlay.specs.get(d["id"], {}); d.setdefault("shape", kept.get("shape", "text"))
             near, named = None, str(d.get("target") or "")
@@ -570,9 +668,9 @@ class AgentBrain:
                 d.update(**({k: v + (18 if k in "wh" and d["shape"] == "circle" else 0) for k, v in overlay.around(hit).items()}))
                 if d["shape"] not in ("text", "checklist"): d.setdefault("fade", overlay.STAY)
             else:
-                for k, m in (("x", w), ("x2", w), ("w", w), ("y", h), ("y2", h), ("h", h)):
-                    if k in d: d[k] = float(d[k]) / 1000 * m
-                d.setdefault("x", kept.get("x", w / 2)); d.setdefault("y", kept.get("y", h / 2))
+                for k, m, at in (("x", w, x0), ("x2", w, x0), ("w", w, 0), ("y", h, y0), ("y2", h, y0), ("h", h, 0)):
+                    if k in d: d[k] = at + float(d[k]) / 1000 * m
+                d.setdefault("x", kept.get("x", x0 + w / 2)); d.setdefault("y", kept.get("y", y0 + h / 2))
                 near = screen.snap(d["x"], d["y"], screen.controls()) if d.get("fade") and d["shape"] in ("focus", "circle", "underline", "box", "highlight") else None
                 if near: d.update(overlay.around(near))              # measured from a picture, so a little off: fit it to the real control
             if d.get("fade"): d["fade"] = max(1.5, min(20, float(d["fade"])))
@@ -580,6 +678,19 @@ class AgentBrain:
             overlay.draw(d); out.append(f"{d['id']}: drawn.")
         say = str(a.get("say") or "").strip()
         return (" ".join(out) or "Removed.", None) if not say or any("isn't" in o for o in out) else ("", say)
+    def t_keep_doing(self, a, cancel):
+        """Hand a repeating job to Jarvis itself, which goes on without the brain until the user says stop."""
+        steps = [s for s in (a.get("steps") or []) if isinstance(s, dict)][:4]; every = max(1.0, min(600.0, float(a.get("every") or 6)))
+        if not steps or any(s.get("do") not in ("click", "keys", "scroll") for s in steps): return "NOT STARTED: only click by name, keys and scroll can be repeated.", None
+        if any(s["do"] == "click" and (not s.get("text") or critical.needs_yes(str(s["text"]), "")) for s in steps): return "NOT STARTED: give each click by its exact name. Clicks that need the user's approval can't be repeated.", None
+        if any(s["do"] == "keys" and "return" in " ".join(map(str, s.get("keys") or [])).lower().replace("enter", "return") for s in steps): return "NOT STARTED: Return can't be repeated.", None
+        if not self.repeat: return "Not available.", None
+        label = str(a.get("what") or "Repeating").strip()[:40]; wish = self.wish
+        def tick(c):
+            old, st = self.signature(), {}; self.wish = wish
+            for s in steps: self.step(s["do"], dict(s), st, c)
+            cua.pause(.4, c); return self.signature() != old
+        self.repeat(label, tick, every); return "", str(a.get("say") or "").strip() or f"{label}, until you say stop."
     def t_do_steps(self, a, cancel):
         steps = [s for s in (a.get("steps") or []) if isinstance(s, dict)][:24]
         st = {}; res, question = self.run_steps(steps, bool(a.get("more_after")), cancel, st)
@@ -590,7 +701,7 @@ class AgentBrain:
         say = str(a.get("say") or "").strip()
         same = self.unchanged(st, cancel)
         if same: res += "\nWARNING: the window looks exactly as it did before the clicks, so they probably did nothing. Check, and don't claim it worked."
-        self.misses = self.misses + 1 if same or "FAILED" in res else 0
+        self.misses = self.misses + 1 if same or "FAILED" in res else 0; self.idle_hands = bool(same)
         if self.misses == 2 and not self.replans and self.cfg["llm"].get("planner", True) and hasattr(self.p, "planner"): res += "\nThat's two failed attempts. Call make_plan now and say what went wrong."
         early = self.total and 0 < at < self.total and not self.nudged and not a.get("more_after")
         if say and early: self.nudged = True; return f"{res}\nNOT SAID YET: that was plan step {at} of {self.total}. Do the rest, or if it is already done, finish now.\n" + self.view(cancel), None
@@ -602,7 +713,7 @@ class AgentBrain:
     @staticmethod
     def signature():
         pid, wid, _ = cua.window()
-        return (wid, cua.fast.call("get_window_state", pid=pid, window_id=wid, include_screenshot=False, max_elements=250).get("tree_markdown", "")) if wid else None
+        return (wid, cua.fast.call("get_window_state", pid=pid, window_id=wid, include_screenshot=False, max_elements=1500).get("tree_markdown", "")) if wid else None
     def settle(self, st, cancel):
         """Wait until two readings of the window agree, instead of a fixed pause: quick when nothing moves, patient while a page loads."""
         end, old = time.monotonic() + (2.2 if st.get("page") else .9), None; cua.pause(.12 if not st.get("page") else .3, cancel)
@@ -627,13 +738,28 @@ class AgentBrain:
                 out.append(f'{i + 1}. {do}: {self.step(do, s, st, cancel)}')
                 if do in ("open_app", "open_url", "switch_profile", "click", "keys"): st["moved"] = True
                 if do in ("open_url", "switch_profile") or (do == "keys" and "return" in out[-1] + str(s.get("keys")).lower()): st["page"] = True
+                self.note_step(do, s, st)
                 self.did.append(re.sub(r'["{}]', "", json.dumps(s, ensure_ascii=False))[:300])
             except Ask as q:
                 actions.pending.ask("confirm", (q.what, lambda c, q=q, rest=steps[i + 1:]: self.resume(q, rest, more, st, c)))
-                return "\n".join(out), f"Should I {q.what}? Yes or no."
+                return "\n".join(out), f"Should I {q.what}?"
             except Fail as e:
+                self.failed.append(self.words(s)); st["app_failed"] = cua.front_app().get("name", "")
                 out.append(f"{i + 1}. {do}: FAILED: {e}" + (f" Steps {i + 2}-{len(steps)} were not run." if i + 1 < len(steps) else "")); st["failed"] = str(e); break
         return "\n".join(out) or "No steps.", None
+    @staticmethod
+    def words(s): return (str(s.get("do")) + " " + str(s.get("text") or s.get("what") or s.get("name") or "+".join(map(str, s.get("keys") or [])) or s.get("url") or ""))[:60].strip()
+    def note_step(self, do, s, st):
+        """Write down what worked: as steps to repeat, and as a lesson if something else had just failed."""
+        t = {k: v for k, v in s.items() if v is not None}
+        if do == "click":
+            if not t.get("text") and st.get("label"): t = {k: v for k, v in t.items() if k not in ("x", "y", "what")}; t["text"] = st["label"]
+            if not t.get("text"): self.odd = True
+        if do != "wait" or t.get("until"): self.trace.append(t)
+        if self.failed and do in ("click", "keys", "open_url") and self.cfg.get("learn", True):
+            bad = self.failed[-1]
+            if bad.startswith("click") and bad != self.words(t) and not re.search(r"cmd\+(?:l|a|c|v)$", self.words(t)): learn.memory.lesson(cua.front_app().get("name", ""), f"“{bad[6:]}” was not found as a control; what worked was: {self.words(t)}")
+            self.failed = self.failed[:-1] + [bad + " (then " + self.words(t) + " worked)"] if "(then" not in bad else self.failed
     def resume(self, q, rest, more, st, cancel):
         """After the user's yes: finish the approved step, then the rest of the plan."""
         try: r = q.fn(cancel)
@@ -711,6 +837,7 @@ class AgentBrain:
         if do == "wait":
             end = time.monotonic() + max(.1, min(8, float(s.get("seconds") or 3)))
             while time.monotonic() < end:
+                if self.steers: return "Stopped waiting, because the user spoke."
                 if S("until") and screen.best(S("until"), screen.ocr(cancel=cancel), .8)[0]: return f"“{S('until')}” is visible."
                 cua.pause(.2, cancel)
             if S("until"): raise Fail(f"“{S('until')}” didn't appear.")
@@ -727,7 +854,7 @@ class AgentBrain:
         blind = False; b, n = "right" if S("button") == "right" else "left", 2 if s.get("clicks") == 2 else 1
         if S("text"):
             hit = None if st.get("moved") else actions.shown_again(cancel, S("text"))           # what was just pointed out, not another place with the same words
-            hit = hit or (screen.appear(S("text"), cancel) if st.get("moved") else None)        # the last step may still be opening what this one needs
+            hit = hit or (screen.appear(S("text"), cancel, *((5, 2) if st.get("page") else ())) if st.get("moved") else None)        # the last step may still be opening what this one needs
             hit, sc = (hit, 1.0) if hit else screen.locate(S("text"), cancel, click=True)
             if hit and len(hit.get("twins") or []) > 1: raise Fail(f"{len(hit['twins'])} controls are called “{hit['text'][:40]}”, at " + ", ".join("({},{})".format(*self._norm(*t)) for t in hit["twins"][:6]) + ". Click the right one by x and y.")
             if not hit or sc < .7: raise Fail(f"No control called “{S('text')}” is visible." + (f" Closest: “{hit['text'][:40]}”" + (" inside a longer text, which isn't a button" if hit.get("prose") else "") + "." if hit else "") + " Look at the screen, or reach it another way (menu, shortcut, or opening what contains it).")
@@ -739,6 +866,8 @@ class AgentBrain:
             blind = not label and any(c in app() for c in CHAT_APPS) and bool(re.search(r"^$|arrow|plane|submit|send|delete|^button$|^icon$", S("what"), re.I))        # an unlabelled button in a chat app may be Send
         else: raise Fail("Give text, or x and y.")
         if "whatsapp" in app() and re.search(r"\bsend\b", " ".join((label, S("text"), S("what"))), re.I) and not re.search(r"\b(?:forward\w*|photos?|pictures?|images?|videos?|files?|documents?|stickers?|voice)\b", self.wish, re.I): raise Fail("Use send_whatsapp with the contact and the message; it asks the user properly.")
+        st["label"] = hit["text"][:60] if hit.get("token") else ""
+        if self.idle_hands: hit["by_mouse"] = True                       # pressing it did nothing last time, so use a real click
         def go(c):
             r = actions.click_at(hit, b, n, c)
             if not r.startswith("Clicked"): raise Fail(r)

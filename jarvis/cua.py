@@ -102,6 +102,24 @@ def screen_size():
     d = cg.CGMainDisplayID()
     return float(cg.CGDisplayPixelsWide(d)), float(cg.CGDisplayPixelsHigh(d))
 
+class _Rect(ctypes.Structure): _fields_ = [(n, ctypes.c_double) for n in ("x", "y", "w", "h")]
+_seen = [0.0, []]
+def screens():
+    """Every screen as (x, y, width, height). The main one comes first; one to its left has a negative x."""
+    if time.monotonic() - _seen[0] > 2:
+        cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        ids, n = (ctypes.c_uint32 * 16)(), ctypes.c_uint32()
+        cg.CGDisplayBounds.argtypes, cg.CGDisplayBounds.restype = [ctypes.c_uint32], _Rect
+        cg.CGGetActiveDisplayList(16, ids, ctypes.byref(n)); rs = [cg.CGDisplayBounds(ids[i]) for i in range(n.value)]
+        _seen[:] = [time.monotonic(), sorted(((r.x, r.y, r.w, r.h) for r in rs), key=lambda r: (r[0], r[1]) != (0, 0))]
+    return _seen[1] or [(0.0, 0.0, *screen_size())]
+def screen_at(x, y):
+    """The screen this point is on, or the main one."""
+    all_ = screens(); return next((r for r in all_ if r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]), all_[0])
+def screen_of(b):
+    """The screen a window is on."""
+    return screen_at(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2) if b else screens()[0]
+
 # ---- visible cursor: drawn by overlay.py. The driver's own cursor sits below other windows, so it stays off ----
 def under_orb(x, y):
     """Is this point covered by Jarvis's own orb? It steps aside when asked."""
@@ -113,13 +131,14 @@ def desktop(tool, cancel=None, **args) -> str:
     """Pointer action at screen points. The driver wants this session to have read the desktop first, and says so before sending anything."""
     w, h = screen_size()
     a = dict(session=SESSION, scope="desktop", delivery_mode="foreground", coordinate_space={"width": w, "height": h}, **args)
-    hands.yield_to_user(cancel, pause)
+    hands.yield_to_user(cancel, pause); home = hands.pointer()
     if any(under_orb(args.get(i), args.get(j)) for i, j in (("x", "y"), ("from_x", "from_y"), ("to_x", "to_y"))): (BASE / "aside").write_text("1"); pause(.12, cancel)
     r = cli(tool, **a)
     if r.get("code") == "screenshot_context_missing":
         read_desktop(); check(cancel); r = cli(tool, **a)
     if r.get("code") == "session_ended" or "has ended" in refused(r): ensure_cursor(); check(cancel); r = cli(tool, **a)
     hands.mark()
+    if home: time.sleep(.05); hands.put_back(home)
     if refused(r): print("driver refused", tool, json.dumps(r)[:200], flush=True)
     return refused(r)
 
@@ -147,21 +166,31 @@ def drag(x1, y1, x2, y2, cancel=None) -> str:
 def click_xy(x, y, cancel=None, button="left", clicks=1) -> str:
     """Glide, then click at logical screen points. Returns '' or the refusal reason."""
     glide(x, y, cancel)          # returns once the cursor has landed
-    check(cancel); overlay.send(op="click")
+    check(cancel); overlay.tap()
     a = dict(x=round(x, 1), y=round(y, 1))
     if button != "left":
         a["button"] = button
     return desktop("double_click" if clicks == 2 else "click", cancel, **a)
 
+def press(hit, cancel=None) -> str:
+    """Press a control by its own handle: on any screen, even under something else, and without borrowing the mouse. Returns '' or the refusal."""
+    check(cancel); pause(overlay.move(round(hit["cx"], 1), round(hit["cy"], 1)) * .75, cancel); overlay.tap()
+    r = fast.call("click", pid=hit["pid"], window_id=hit["window_id"], element_token=hit["token"]); return refused(r)
+
 def click_token(token, cancel=None, at=None) -> str:
     if at:
         glide(at[0], at[1], cancel)
-    check(cancel); overlay.send(op="click")
+    check(cancel); overlay.tap()
     return refused(cli("click", session=SESSION, element_token=token, delivery_mode="foreground"))
 
 # ---- windows ----
 def apps():
     return fast.call("list_apps").get("apps", [])
+
+def running_apps():
+    """Apps with a window open, by name. Jarvis's own programs don't count."""
+    ws = fast.call("list_windows").get("windows", [])
+    return sorted({str(w.get("app_name") or "").strip("\u200e ") for w in ws if w["bounds"]["height"] > 100 and w.get("layer", 0) == 0} - {"", "JarvisOrb", "overlay", "CuaDriver"})
 
 def front_app() -> dict:
     return next((a for a in apps() if a.get("active")), {})
@@ -193,5 +222,6 @@ def hotkey(keys, cancel=None) -> str:
     if wid:
         a.update(window_id=wid, delivery_mode="foreground")
     hands.mark(); r = cli("press_key", key=keys[0], **a) if len(keys) == 1 else cli("hotkey", keys=list(keys), **a); hands.mark()
+    if refused(r) and (not wid or "not_found" in refused(r)): r = cli("press_key", key=keys[0], scope="desktop", session=SESSION) if len(keys) == 1 else cli("hotkey", keys=list(keys), scope="desktop", session=SESSION); hands.mark()      # no window open: to whatever is in front
     if refused(r): print("driver refused keys", json.dumps(r)[:200], flush=True)
     return refused(r)

@@ -59,15 +59,36 @@ def pick(contact, names):
 
 def speakable(n): return re.sub(r"\s+", " ", re.sub(r"[^\w\s().,'\u0900-\u097f-]", "", n)).strip()
 
+def _search(contact, cancel):
+    """Type the name into WhatsApp's own search box. Returns a fresh reading once the results have settled."""
+    snap, els, b, pid, wid = _read(); box = _by_id(els, "TokenizedSearchBar_TextView")
+    if not box or click_token(f"{snap}:{box[0]}", cancel, at=(b["x"] + b["width"] * .24, b["y"] + 90)): return None
+    pause(.25, cancel); snap, els, *_ = _read(); box = _by_id(els, "TokenizedSearchBar_TextView")
+    if not box or refused(cli("type_text", session=SESSION, element_token=f"{snap}:{box[0]}", text=re.sub(r"[^\w\s\u0900-\u097f]", " ", contact).strip(), delivery_mode="foreground")): return None
+    old = None
+    for _ in range(12):
+        pause(.2, cancel); got = _read(); now = [n for _, n in chat_rows(got[1])]
+        if now and now == old: return got
+        old = now
+    return got
+
 def open_chat(contact, cancel=None) -> dict:
     subprocess.run(["/usr/bin/open", "-a", "WhatsApp"], capture_output=True)
     for _ in range(20):
         pause(.15, cancel)
         if window("WhatsApp")[1]: break
     snap, els, b, *_ = _read()
-    rows = chat_rows(els)
-    name, exact = pick(contact, [n for _, n in rows])
     head = _by_id(els, "NavigationBar_HeaderViewButton")
+    if head and norm(contact) == norm(speakable(head[3])): return {"name": head[3], "say": speakable(head[3]), "exact": True}          # it is already open
+    rows = chat_rows(els)
+    try: name, exact = pick(contact, [n for _, n in rows])
+    except Stop as e:
+        if "Did you mean" in str(e): raise
+        got = _search(contact, cancel)
+        if not got: raise
+        snap, els, b, *_ = got; rows = chat_rows(els)
+        try: name, exact = pick(contact, [n for _, n in rows])
+        except Stop as e: raise e if "Did you mean" in str(e) else Stop(f"I searched WhatsApp, but couldn't find {contact}.")
     if not head or norm(head[3]) != norm(name):
         i = next(k for k, (_, n) in enumerate(rows) if n == name)
         err = click_token(f"{snap}:{rows[i][0]}", cancel, at=(b["x"] + b["width"] * .24, b["y"] + min(150 + i * 72, b["height"] - 40)))

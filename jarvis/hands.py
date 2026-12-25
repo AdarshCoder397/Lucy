@@ -15,6 +15,10 @@ def pointer():
     e = _q.CGEventCreate(None)
     if not e: return None
     p = _q.CGEventGetLocation(e); _q.CFRelease(e); return p.x, p.y
+_q.CGWarpMouseCursorPosition.argtypes = [_Pt]
+def put_back(at):
+    """Return the user's mouse to where it was before Jarvis had to borrow it for a click."""
+    if at: _q.CGWarpMouseCursorPosition(_Pt(*at)); _q.CGAssociateMouseAndMouseCursorPosition(1); mark()
 HID, MOVED, ESC = 1, 5, 53
 ours = 0.0                      # when Jarvis last used the pointer or keyboard itself
 def mark():

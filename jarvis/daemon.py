@@ -1,7 +1,7 @@
 """Watches the inbox every 20 ms and feeds one cancellable worker."""
 from __future__ import annotations
 import json, os, re, signal, subprocess, threading, time, traceback
-from . import actions, brain, brains, browser, cua, ears, hands, hud, intents, overlay, screen, whatsapp
+from . import actions, brain, brains, browser, cua, ears, hands, hud, intents, mission, overlay, screen, whatsapp
 from .config import BASE, INBOX, HINTS, load, save_llm, write_atomic
 
 class Inbox:
@@ -18,6 +18,8 @@ class Inbox:
             except ValueError: pass
         return [x for x in out if isinstance(x, dict) and str(x.get("text", "")).strip()]
 
+GRAVE = re.compile(r"send\b|type\b|click .*\b(?:send|pay|buy|purchase|order|transfer|delete)|press return", re.I)          # only a clear, separate yes will do
+ASIDE = {"time", "date", "battery", "volume", "media", "set"}          # answered on the side while a task goes on
 SPOKEN = {"hello", "time", "date", "battery", "read", "set"}          # built-in commands whose whole point is the answer
 
 class Early:
@@ -45,7 +47,7 @@ class Early:
         return text
 
 class Jarvis:
-    def __init__(self): self.cancel, self.thread, self.brain, self.sig, self.last_ask, self.quit = None, None, None, None, 0, threading.Event(); self.signing = None; self.by_voice = False; self.held = self.now = None; self.early, self.solo, self.over = None, "", False; self.latest = ("", 0.0)
+    def __init__(self): self.cancel, self.thread, self.brain, self.sig, self.last_ask, self.quit = None, None, None, None, 0, threading.Event(); self.signing = None; self.by_voice = False; self.held = self.now = None; self.early, self.solo, self.over = None, "", False; self.repeat = None; self.latest = ("", 0.0)
     def get_brain(self, cfg):
         name = cfg["llm"]["provider"]; same = isinstance(getattr(self.brain, "p", None), brains.Brains) and name in brains.MAKE
         sig = json.dumps({k: v for k, v in cfg["llm"].items() if k not in ("provider", "auto_switch", "planner") or name not in brains.MAKE}, sort_keys=True)
@@ -55,7 +57,7 @@ class Jarvis:
             if b is None: return None
             if self.brain: self.brain.p.close()
             self.brain, self.sig = b, sig
-        self.brain.cfg = cfg
+        self.brain.cfg = cfg; self.brain.repeat = self.keep_doing
         if isinstance(getattr(self.brain, "p", None), brains.Brains): self.brain.p.cfg = cfg
         return self.brain
     def interrupt(self):
@@ -96,6 +98,20 @@ class Jarvis:
                 return
         self.signing = threading.Thread(target=watch, daemon=True); self.signing.start()
         return "Claude needs you to sign in once. I've opened the page, and I'll switch as soon as you're done." + meanwhile
+    def keep_doing(self, label, tick, every):
+        self.stop_repeat(); talk = lambda: bool(actions.pending.kind or self.held or self.busy() or hud.speaking() or time.monotonic() < getattr(self.brain, "hold", 0))
+        self.repeat = mission.Repeat(label, tick, every, talk, lambda: cua.front_app().get("name", ""), lambda why: getattr(self.brain, "due", []).append(why))
+    def stop_repeat(self):
+        r, self.repeat = self.repeat, None
+        if r: r.stop()
+        return bool(r and r.thread.is_alive())
+    def reels(self, every):
+        """Next reel or short, again and again."""
+        name = next((c["text"] for n in mission.NEXT for c in screen.controls() if screen.norm(c["text"]) == screen.norm(n)), None)
+        if not name: raise actions.Unsure("no reel or short is open. Open Instagram reels (https://www.instagram.com/reels/) or YouTube shorts, whichever fits, then use keep_doing with the control for the next one.")
+        def tick(c):
+            hit = next((x for x in screen.controls() if x["text"] == name), None); return bool(hit) and actions.click_at(hit, "left", 1, c).startswith("Clicked")
+        self.keep_doing("Next reel", tick, max(1, every) if every else mission.REEL_SECONDS); return "Okay, going through them until you say stop."
     def busy(self): return bool(self.thread and self.thread.is_alive())
     def handle(self, item):
         if item.get("ear"):
@@ -109,14 +125,24 @@ class Jarvis:
         held, self.held = self.held, None
         if held and not intents.is_stop(text): text = (held[0] + " " + text).strip()
         if intents.is_stop(text) and not (actions.pending.kind and not self.busy()):
-            self.interrupt(); actions.pending.clear(); return self.start(text, lambda c: "Stopped.")
+            self.stop_repeat(); self.interrupt(); actions.pending.clear(); return self.start(text, lambda c: "Stopped.")
         if early:                                           # part of this was already carried out while the user was talking
             left = early.left(text)
             if not left: return self.start(text, lambda c: early.result(c))
             if intents.parse(left): text = left
         cfg = load(); intent = intents.parse(text); p = actions.pending
         waiting = p.kind if time.monotonic() < p.until else None
-        if waiting == "confirm" and self.over and intents.is_yes(text): return           # a yes over Jarvis's own voice could be its echo
+        if waiting == "confirm" and self.over and intents.is_yes(text) and (GRAVE.match(p.data[0]) or set(ears.norm(w) for w in text.split()) <= set(ears.norm(w) for w in hud._said["text"].split())): return           # its own question had these words, so this may be its echo
+        more = intents.yes_and(text) if waiting == "confirm" and not GRAVE.match(p.data[0]) else ""
+        if more:                                             # "yes, share it to Arjun": the yes counts, and the rest is the next job
+            def both(c):
+                r = actions.answer_pending("yes", cfg, c)
+                if actions.pending.kind: return r
+                b = self.get_brain(cfg)
+                if hasattr(b, "notes"): b.notes.append(f"The user approved the last step ({r or 'done'}) and went on:")
+                if b is None: return r
+                b.ask(more, c); self.last_ask = time.monotonic(); return ""
+            return self.start(text, both)
         if waiting == "body" or (waiting == "confirm" and (intents.is_yes(text) or intents.is_no(text))):
             if waiting == "confirm" and hasattr(self.brain, "notes"): self.brain.notes.append(f"Asked to {p.data[0]}, the user said: {text}.")
             return self.start(text, lambda c: actions.answer_pending(text, cfg, c))
@@ -129,6 +155,22 @@ class Jarvis:
         working = self.busy() and (self.now or {}).get("brain") and agent and not waiting
         if working and b.calls and (typed or intents.steers(text)) and (not intent or re.match(r"(?:also|and|then|aur|phir|plus)\b", text, re.I)) and b.steer(text):
             hud.status("RUNNING", "Changing course", text, detail="listening"); return
+        if working and intent and intent["kind"] in ASIDE and not intents.diverts(text):      # a quick question doesn't end the job
+            def aside():
+                hud.bind(None)
+                try:
+                    r = actions.run(intent, cfg, None)
+                    if r and intent["kind"] in SPOKEN: hud.speak(r, text)
+                except Exception: traceback.print_exc()
+            threading.Thread(target=aside, daemon=True).start(); return
+        if intent and intent["kind"] == "repeat":
+            p.clear(); self.now = None
+            def again(c):
+                try: return self.reels(intent["every"])
+                except actions.Unsure as e:
+                    if not agent: return "Open a reel first."
+                    b.notes.append(str(e)); b.ask(text, c); self.last_ask = time.monotonic(); return ""
+            return self.start(text, again)
         if intent and not (agent and intent["kind"] == "read"):
             p.clear(); self.now = None
             def built_in(c):
@@ -187,7 +229,7 @@ class Jarvis:
             if hasattr(b, "active") and b.active: hud.silence()
             else: self.interrupt()
         if self.busy() and hasattr(b, "hold") and aimed: b.hold = time.monotonic() + 1.6              # next step waits until the user has finished
-        if kind == "pause" and intents.is_stop(text) and self.busy(): self.interrupt(); return None      # the final words will confirm it aloud
+        if kind == "pause" and intents.is_stop(text) and (self.repeat or self.busy()): self.stop_repeat(); self.interrupt(); return None      # the final words will confirm it aloud
         if actions.pending.kind or self.held or (self.busy() and not self.early): return None
         done, rest = ears.finished(text); whole = kind == "pause" and not done and intents.parse(text)
         if whole and whole["kind"] in ears.EAGER and whole.get("app") != "System Settings": done, rest = [text], ""
@@ -239,7 +281,7 @@ class Jarvis:
                 items = inbox.read()
                 stop = next((x for x in items if not x.get("partial") and x.get("kind") in (None, "final") and intents.is_stop(x["text"])), None)
                 for x in ([stop] if stop else items): self.handle(x)
-                if self.busy() and esc.poll(): self.interrupt(); actions.pending.clear(); self.start("", lambda c: "Stopped.")
+                if (self.busy() or self.repeat and self.repeat.alive()) and esc.poll(): self.stop_repeat(); self.interrupt(); actions.pending.clear(); self.start("", lambda c: "Stopped.")
                 if not self.busy() and getattr(self.brain, "due", None):
                     note = self.brain.due.popleft(); self.start(note, lambda c: note)
                 if self.held and time.monotonic() > self.held[2]: self.handle({"text": "", "source": "apple_speech"})
@@ -247,7 +289,7 @@ class Jarvis:
                     ping = time.monotonic()
                     threading.Thread(target=self.keep_cursor, daemon=True).start()
             except Exception: traceback.print_exc()
-        self.interrupt(); hud.bind(None); hud.status("IDLE", "Jarvis is off"); cua.cli("end_session", session="Jarvis"); cua.fast.close(); overlay.close()
+        self.stop_repeat(); self.interrupt(); hud.bind(None); hud.status("IDLE", "Jarvis is off"); cua.cli("end_session", session="Jarvis"); cua.fast.close(); overlay.close()
         if self.brain: self.brain.p.close()
     def keep_cursor(self):
         """The driver ends an idle session after 5 minutes; the overlay restarts itself if it ever dies."""

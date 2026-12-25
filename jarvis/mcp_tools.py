@@ -24,6 +24,8 @@ TOOLS = [
        say=_s("Last call only: your short closing sentence, spoken as soon as the steps succeed"),
        plan_step={"type": "integer", "description": "With a PLAN: the last plan step these steps complete"},
        more_after={"type": "boolean", "description": "True if the request still needs more work after these steps"}),
+    _t("keep_doing", "Repeat a short action every few seconds until the user says stop, for example the next reel. Jarvis carries on with it by itself; it pauses while the user asks for something else. Ends your turn.", ["steps", "every"],
+       steps={"type": "array", "items": STEP, "description": "1-4 steps: click by exact name, keys or scroll only"}, every=_n("Seconds between repeats"), what=_s("Two or three words for the orb, e.g. 'Next reel'"), say=_s("Your short reply")),
     _t("look", "See the screen now: a picture plus its text with positions. Use it when the text you were given isn't enough."),
     _t("draw", "Write or draw on top of the screen: notes, ideas, circles around things, arrows, checklists.", drawings={"type": "array", "items": DRAWING},
        remove={"type": "array", "items": {"type": "string"}, "description": "Ids to remove"}, clear={"type": "boolean", "description": "Remove everything first"},
