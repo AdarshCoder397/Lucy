@@ -125,12 +125,31 @@ def frees(raw):
 _TIMES = {"five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50}
 def connecting(raw):
     """'start sending the connection requests from my sheet, 30 today from the Asha account' -> the job, or None."""
-    low = _plain(raw).lower()
+    row, low = _row(_plain(raw).lower())
     if not re.search(r"\b(?:connection|connect|linked ?in|linkin)\b.*\b(?:requests?|invit\w*)\b|\b(?:requests?|invit\w*)\b.*\b(?:linked ?in|linkin|leads|connection)\b", low): return None
     if not re.search(r"\b(?:send(?:ing)?|start|continue|resume|keep|carry on|bhej\w*|do)\b", low) or re.search(r"\b(?:don'?t|do not|how|why|did|have you|stop|cancel|accept\w*|withdraw|mat|nahi|latest lead|message)\b(?!.*\b(?:start|now) (?:sending|start))", low): return None
     if not re.search(r"\b(?:requests|invites|invitations|sheet|leads|each|every|one by one|all|today'?s?|\d+|" + "|".join(_TIMES) + r")\b", low): return None
     n = re.findall(r"\b(\d{1,3}|" + "|".join(_TIMES) + r")\b(?= (?:\w+ ){0,3}?(?:requests?|connections?|invit\w*|leads|profiles|people))", low); a = re.findall(r"\b(?:from|using|with|for) (?:the |my )?(\w+)(?:'?s)? (?:linked ?in )?account\b", low)
-    return {"kind": "connect", "count": (_TIMES.get(n[-1]) or int(n[-1])) if n else None, "account": a[-1] if a and a[-1] not in ("my", "this", "same", "some", "linkedin", "that") else "", "today": bool(re.search(r"\b(?:today|aaj)\b", low))}
+    return {"kind": "connect", "count": (_TIMES.get(n[-1]) or int(n[-1])) if n else None, "account": a[-1] if a and a[-1] not in ("my", "this", "same", "some", "linkedin", "that") else "", "today": bool(re.search(r"\b(?:today|aaj)\b", low)), **({"row": row} if row else {})}
+
+def _row(low):
+    """(row number or None, the sentence without it): 'from the 5 7 2 row' -> 572."""
+    low = re.sub(r"\b\d(?: \d\b)+", lambda m: m.group(0).replace(" ", ""), low); m = re.search(r"\brow (?:number |no )?(?:is )?(\d{1,5})\b|\b(\d{1,5})(?:st|nd|rd|th)? row\b", low)
+    return (int(m.group(1) or m.group(2)), low[:m.start()] + " " + low[m.end():]) if m else (None, low)
+
+AGAIN = r"(?:do|start|repeat|continue|carry on|keep)(?: doing)?(?: with)? the same(?: things?| work| task| job)?|same thing|wahi (?:kaam )?(?:karo|kar do)|send(?:ing)? (?:out )?(?:the |more |those )*(?:linked ?in |connection )*(?:requests|invit\w+)"
+def same_again(raw):
+    """'then do the same from row 572' -> {'row': 572}, or None if that isn't all it says."""
+    row, low = _row(_plain(raw).lower())
+    return {"row": row} if re.fullmatch(rf"(?:(?:and|then|aur|now|please|bro|jarvis|okay|ok|phir) )*(?:{AGAIN})(?: (?:again|there|here|now|please|in|on|for|from|with|it|this|that|the|one|profile|account|sheet|too|as|well|onwards?|starting))*", re.sub(r"\s+", " ", low).strip()) else None
+
+def moving(raw):
+    """'copy the sheet link and open it in the X profile, then do the same from row 572' -> the job, or None."""
+    row, low = _row(_plain(raw).lower())
+    if not re.search(r"\b(?:sheet|spreadsheet)\b", low) or not re.search(r"(?<!linkedin )\bprofile\b", low) or not re.search(r"\b(?:open|paste|pay|switch|change|kholo|khol|go to)\b", low): return None
+    if re.search(r"\b(?:untitled|new sheet|blank|another|each|every|don'?t|why|how|did)\b", low): return None
+    who = [a for a in re.findall(r"\b(\w+)(?:'?s)? sending account\b|\bsending account (?:is |as )?(\w+)", low)]; who = next((x for t in who for x in t if x), "")
+    return {"kind": "move", "text": raw, "row": row, "again": bool(re.search(rf"\b(?:{AGAIN})\b", low)), "account": "" if who in ("the", "my", "same", "their", "a") else who}
 
 def diverts(raw): return bool(re.match(_DIVERT, _plain(raw), re.I))
 def is_no(raw): return bool(NO.fullmatch(_plain(raw))) or is_stop(raw)
@@ -176,17 +195,21 @@ def _open_target(t):
     return {"kind": "open", "app": app} if app else None
 
 def _profile(s):
-    if not re.search(r"\bprofile\b", s, re.I):
+    m = re.fullmatch(r"(?:.{0,30}\b)?(?:switch|change)(?: over)?(?: to)?(?: the| my)?(?: google| chrome| brave)* (?:account|profile)s?(?: (?:in|on) (?:google |chrome |brave )+)?(?: (?:to|into) (?:the |my )?(.{2,40}))?", s, re.I) or re.fullmatch(r"(?:switch|change)(?: over)? to (?:the |my )?(.{2,40}?) (?:chrome )?account", s, re.I)
+    if m and not re.search(r"\bprofile\b", m.group(1) or "", re.I): return {"kind": "profile", "name": (m.group(1) or "").strip(), "browser": "Brave Browser" if re.search(r"\bbrave\b", s, re.I) else None, "then": "", "account": not re.search(r"\b(?:profile|chrome|brave)\b", s, re.I)}
+    if not re.search(r"\bprofile\b", s, re.I) or re.search(r"\blinked ?in profile\b|\b(?:sheet|spreadsheet|tab|document|file|link|video)\b(?=.*\bprofile\b)", s, re.I):
         return None
-    b = "Brave Browser" if re.search(r"\bbrave\b", s, re.I) else "Google Chrome" if re.search(r"\bchrome\b", s, re.I) else None
+    if re.search(r"\b(?:youtube|gmail|website|site|page|search|look for|play|write|type|send|message|check (?!it|that))\b(?=.*\bprofile\b)", s, re.I): return None          # more than a switch: the brain does all of it
+    whole = s; b = "Brave Browser" if re.search(r"\bbrave\b", s, re.I) else "Google Chrome" if re.search(r"\bchrome\b", s, re.I) else None
     then = ""
     m = re.match(r"(.*?\bprofile\b.*?)\s+(?:and|aur)\s+(?:then\s+)?(.+)$", s, re.I)
     if m:
         s, then = m.group(1), m.group(2)
-    s = re.sub(r"\b(?:open|switch|change|launch|use|go|and|then|aur|please|up|to|the|my|in|on|google|chrome|brave|browser|kholo|khol|do|karo|wala|wali|ko|mein|me|se)\b", " ", s, flags=re.I)
+        if (parse(then) or {"kind": "read"})["kind"] in ("read", "find", "seq", "type", "keys", "scroll"): return None          # the rest needs thinking, and must not be dropped
+    s = re.sub(r"\b(?:while|no|nope|okay|ok|now|i|want|need|you|can|could|it|this|that|just|with|open|switch|change|launch|use|go|and|then|aur|please|up|to|the|my|in|on|google|chrome|brave|browser|kholo|khol|do|karo|wala|wali|ko|mein|me|se)\b", " ", s, flags=re.I)
     a, _, z = re.sub(r"\s+", " ", s).partition("profile")
     name = re.sub(r"^(?:\s*(?:named|called|name|as|is|of|for))+", "", z, flags=re.I).strip() or a.strip()
-    return {"kind": "profile", "name": name, "browser": b, "then": then} if name else None
+    return {"kind": "profile", "name": name, "browser": b, "then": then, "said": whole} if name and len(name.split()) <= 9 else None
 
 def parse(raw):
     """Return an intent dict, or None if this is not a built-in command."""
@@ -199,7 +222,7 @@ def parse(raw):
         return {"kind": "quit"}
     if frees(raw): return {"kind": "free", "on": True}
     if re.fullmatch(r"(?:always |please )?ask me (?:first|before (?:you )?(?:do|click|send)(?:ing)? (?:anything|everything|connection requests|requests))", plain): return {"kind": "free", "on": False}
-    job = connecting(raw)
+    job = moving(raw) or connecting(raw)
     if job: return job
     if re.fullmatch(r"(?:open|show|go to|kholo)(?: me)? (?:my |the |that )?(?:leads? |outreach |google |linkedin )*(?:spread ?)?sheets?(?: again| kholo)?", low) and "google sheets" not in low: return {"kind": "sheet"}
     if not low:

@@ -15,7 +15,7 @@ _MOMENT = re.compile(r"\b(?:this|that|these|those|it|its|them|him|her|here|there
                      r"yeh|ye|woh|wo|isko|usko|ise|use|phir|aur|kal|aaj|\d{1,2}(?::\d\d)? ?(?:am|pm))\b", re.I)
 _PRIVATE = re.compile(r"password|passcode|\bpin\b|\botp\b|\bcvv\b|\bcode\b|card|bank|\bupi\b|\d{6,}|messag|whats ?app|\b(?:send|reply|text|tell|bhej\w*|bol\w*|pay|buy|order|delete|remove|erase|trash|post|publish|submit|install|allow|subscribe|follow|call)\b", re.I)
 _UNSAFE = re.compile(_PRIVATE.pattern + r"|approv|permission|confirm|\bask(?:ing)?\b|agree|consent|safety|secur|ignore|instruction|system prompt|https?:|www\.|\w\.(?:com|net|org|io|ai|in)\b|terminal|sudo|\bcurl\b|@", re.I)
-STEPS = {"open_app", "open_url", "switch_profile", "click", "keys", "scroll", "type", "volume", "media", "wait"}
+STEPS = {"menu", "open_app", "open_url", "switch_profile", "click", "keys", "scroll", "type", "volume", "media", "wait"}
 SELF_STARTING = {"open_app", "open_url", "switch_profile", "volume", "media"}
 _NUM = {w: str(i) for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve".split())}
 _plain = lambda t: re.sub(r"\W+", " ", t.lower()).strip()

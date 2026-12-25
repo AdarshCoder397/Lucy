@@ -254,7 +254,7 @@ class Brain:
         try:
             if name == "open_app":
                 app = intents.match_app(S("name")); return (actions.open_app(app, cancel) if app else f"No installed app called {S('name')}."), False
-            if name == "switch_profile": return browser.switch_profile(S("name"), {"brave": "Brave Browser", "chrome": "Google Chrome"}.get(S("browser").lower().split(" ")[-1 if "chrome" in S("browser").lower() else 0]), cancel)[1], False
+            if name == "switch_profile": return browser.switch_profile(S("name"), {"brave": "Brave Browser", "chrome": "Google Chrome"}.get(S("browser").lower().split(" ")[-1 if "chrome" in S("browser").lower() else 0]), cancel, said=S("name") + " profile")[1], False
             if name == "open_url":
                 if not re.match(r"https?://[^\s]+$", S("url")): return "Refused: only http and https links.", False
                 go = lambda c: browser.open_url(S("url"), None, c) or "Opened."

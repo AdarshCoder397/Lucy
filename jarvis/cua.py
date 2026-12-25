@@ -32,6 +32,7 @@ def refused(r) -> str:
 def cli(tool, **args) -> dict:
     try:
         p = subprocess.run([CUA_BIN, "call", tool, json.dumps(args)], capture_output=True, text=True, timeout=20)
+        if not p.stdout.strip(): return {"error": f"no answer from the driver ({p.stderr.strip()[:120] or p.returncode})", "silent": True}
         return json.loads(p.stdout)
     except (ValueError, OSError, subprocess.TimeoutExpired) as e:
         return {"error": f"cua-driver {tool}: {e}"}
@@ -213,6 +214,12 @@ def window(app_name=None):
 def glide_to_window(app_name=None, cancel=None):
     check(cancel)                                               # typing and opening need no pointer, so it stays where the user left it
 
+def tight():
+    """Whether the Mac is short of memory. Then nothing is started that can wait."""
+    try: n, size = ctypes.c_int(0), ctypes.c_size_t(4); ctypes.CDLL(None).sysctlbyname(b"kern.memorystatus_vm_pressure_level", ctypes.byref(n), ctypes.byref(size), None, 0); return n.value >= 2
+    except (OSError, AttributeError): return False
+
+HARMLESS = {("cmd", "l"), ("cmd", "c"), ("cmd", "a"), ("cmd", "f"), ("escape",)}          # pressing these twice changes nothing
 def hotkey(keys, cancel=None) -> str:
     check(cancel)
     pid, wid, _ = window()
@@ -221,7 +228,11 @@ def hotkey(keys, cancel=None) -> str:
     a = dict(session=SESSION, pid=pid)
     if wid:
         a.update(window_id=wid, delivery_mode="foreground")
-    hands.mark(); r = cli("press_key", key=keys[0], **a) if len(keys) == 1 else cli("hotkey", keys=list(keys), **a); hands.mark()
+    send = lambda: cli("press_key", key=keys[0], **a) if len(keys) == 1 else cli("hotkey", keys=list(keys), **a)
+    hands.mark(); r = send(); hands.mark()
+    if r.get("silent"):                                       # the driver gave no answer, so nobody knows whether the keys arrived
+        if tuple(keys) not in HARMLESS: return "the driver didn't answer, so the keys may or may not have arrived. Look before pressing them again"
+        pause(.2, cancel); r = send(); hands.mark()
     if refused(r) and (not wid or "not_found" in refused(r)): r = cli("press_key", key=keys[0], scope="desktop", session=SESSION) if len(keys) == 1 else cli("hotkey", keys=list(keys), scope="desktop", session=SESSION); hands.mark()      # no window open: to whatever is in front
     if refused(r): print("driver refused keys", json.dumps(r)[:200], flush=True)
     return refused(r)

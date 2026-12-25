@@ -47,7 +47,7 @@ class Early:
         return text
 
 class Jarvis:
-    def __init__(self): self.cancel, self.thread, self.brain, self.sig, self.last_ask, self.quit = None, None, None, None, 0, threading.Event(); self.signing = None; self.by_voice = False; self.held = self.now = None; self.early, self.solo, self.over = None, "", False; self.repeat = None; self.latest = ("", 0.0)
+    def __init__(self): self.cancel, self.thread, self.brain, self.sig, self.last_ask, self.quit = None, None, None, None, 0, threading.Event(); self.signing = None; self.by_voice = False; self.held = self.now = None; self.early, self.solo, self.over = None, "", False; self.repeat = None; self.latest = ("", 0.0); self.moved, self.moving = (-1e9, ""), ""
     def get_brain(self, cfg):
         name = cfg["llm"]["provider"]; same = isinstance(getattr(self.brain, "p", None), brains.Brains) and name in brains.MAKE
         sig = json.dumps({k: v for k, v in cfg["llm"].items() if k not in ("provider", "auto_switch", "planner") or name not in brains.MAKE}, sort_keys=True)
@@ -117,12 +117,30 @@ class Jarvis:
         """Hand a list of rows to a worker that needs no brain. 'Stop' ends it; anything else only makes it wait."""
         self.stop_repeat(); jobs.store(sheet={"url": sheet.url, "title": sheet.title, "app": sheet.app}); print(f"job: {label}, {len(rows)} rows from row {rows[0]['row']}", flush=True)
         self.repeat = jobs.Job(sheet, rows, tick, each, label, self.talking, lambda why: getattr(self.brain, "due", []).append(hud.Loud(why)))
-    def connect(self, c, count=None, account="", today=False):
+    def move(self, c, i):
+        """Open the sheet in use in another Chrome profile and, if asked, carry on with the requests from there."""
+        hud.status("RUNNING", "Finding the sheet", detail="sheet"); s = jobs.Sheet.find(c)
+        if not s: raise actions.Unsure("no sheet is open to take along; find it first.")
+        ok, msg, b = browser.switch_profile("", s.app, c, said=i["text"])
+        if not ok: raise actions.Unsure(msg)
+        name = msg[len("Switched to "):].rstrip("."); self.moved = (time.monotonic(), name)
+        if not jobs.SHEET.search(jobs.page(b)["url"] or "") or s.id not in jobs.page(b)["url"]:
+            e = browser.open_url(s.url, b, c)
+            if e: return hud.Loud(e)
+        got, p = jobs.until(lambda q: s.id in q["url"] and len(q["controls"]) > 8 or "accounts.google.com" in q["url"], b, c, 15); why = jobs.locked(p)
+        if why: return hud.Loud(why)
+        if not got: return hud.Loud(f"I'm in {name}, but the sheet didn't load.")
+        jobs.store(sheet={"url": s.url, "title": s.title, "app": b})
+        return self.connect(c, None, i["account"], False, i["row"], name) if i["again"] else f"The sheet is open in {name}."
+    def connect(self, c, count=None, account="", today=False, start=None, hint=None):
         """LinkedIn requests for the rows that are due in the sheet."""
         if self.repeat and self.repeat.alive() and isinstance(self.repeat, jobs.Job): return f"Already on it: {self.repeat.progress()}."
         hud.status("RUNNING", "Reading the sheet", detail="sheet"); sheet = jobs.Sheet.find(c)
         if not sheet: raise actions.Unsure("no Google Sheet with the leads is open. Open it, then call connection_requests.")
-        try: rows, who, tick = jobs.requests(sheet, count, account, today, c)
+        try:
+            why = jobs.locked(sheet.show(c))
+            if why: return hud.Loud(why)
+            rows, who, tick = jobs.requests(sheet, count, account, today, c, start=start, hint=hint)
         except (jobs.Halt, jobs.Skip) as e: return hud.Loud(str(e))
         if who: jobs.store(account=who)
         if not rows: return hud.Loud("There are no more requests due today" + (f" for {who}." if who else "."))
@@ -134,6 +152,11 @@ class Jarvis:
         head, rows, tick = jobs.matching(sheet, plan.get("where") or {}, plan.get("tick") or "", plan.get("limit"), c)
         if not rows: return "There are no rows left to do."
         self.run_job(sheet, rows, tick, jobs.Each(sheet, head, plan["steps"], step), str(plan.get("what") or "rows")[:40]); return f"On it: {len(rows)} rows."
+    def names(self):
+        """The user's own profile names, for the ear and the brain."""
+        try: browser.learn_names()
+        except Exception as e: print("profiles:", type(e).__name__, flush=True)
+        write_atomic(HINTS, json.dumps(sorted(set(intents.APPS.values())) + browser.known + list(load()["contacts"])))
     def busy(self): return bool(self.thread and self.thread.is_alive())
     def handle(self, item):
         if item.get("ear"):
@@ -152,6 +175,12 @@ class Jarvis:
             left = early.left(text)
             if not left: return self.start(text, lambda c: early.result(c))
             if intents.parse(left): text = left
+        same = intents.same_again(text)
+        if same and time.monotonic() - self.moved[0] < 600:   # "then do the same": the job, in the profile just opened
+            if self.moving and self.busy(): text = self.moving + " " + text
+            else: return self.start(text, lambda c: self.connect(c, None, "", False, same["row"], self.moved[1]))
+        elif same and self.moving and self.busy(): text = self.moving + " " + text
+        self.moving = ""
         cfg = load(); intent = intents.parse(text); p = actions.pending
         waiting = p.kind if time.monotonic() < p.until else None
         if waiting == "confirm" and self.over and intents.is_yes(text) and (GRAVE.match(p.data[0]) or set(ears.norm(w) for w in text.split()) <= set(ears.norm(w) for w in hud._said["text"].split())): return           # its own question had these words, so this may be its echo
@@ -159,14 +188,15 @@ class Jarvis:
             said_ = intents.answer(text, p.data[0], "" if GRAVE.match(p.data[0]) else str(item.get("alt") or ""))
             if said_ == "echo" and not typed: return          # only its own question, heard back
             if said_ and said_ != "echo" and said_ != intents._plain(text).lower(): text = said_; intent = intents.parse(text)
-        if waiting != "body" and intent and intent["kind"] in ("free", "connect", "sheet"):
+        if waiting != "body" and intent and intent["kind"] in ("free", "connect", "sheet", "move"):
             p.clear(); self.now = None
             def quick(c):
                 if intent["kind"] == "free":
                     save({"free": intent["on"]}); critical.free = intent["on"]
                     return hud.Loud("Got it. I'll only check with you before messages, payments and deleting things." if intent["on"] else "Okay, I'll ask first.")
                 try:
-                    if intent["kind"] == "connect": return self.connect(c, intent["count"], intent["account"], intent["today"])
+                    if intent["kind"] == "connect": return self.connect(c, intent["count"], intent["account"], intent["today"], intent.get("row"))
+                    if intent["kind"] == "move": return self.move(c, intent)
                     s = jobs.Sheet.find(c)
                     if not s: raise actions.Unsure("no sheet is known yet; look for it in the browser's tabs.")
                     return "Here's the sheet."
@@ -176,7 +206,7 @@ class Jarvis:
                     b_.notes.append(str(e)); b_.ask(text, c); self.last_ask = time.monotonic(); return ""
             try: b_ = self.get_brain(cfg)
             except brain.BrainError: b_ = None
-            return self.start(text, quick)
+            self.start(text, quick); self.moving = text if intent["kind"] == "move" else ""; return
         plan = jobs.remembered(text) if not waiting else None          # a sheet job the brain worked out before
         if plan and hasattr(self.brain, "job_step"):
             def redo(c):
@@ -323,7 +353,7 @@ class Jarvis:
         err = cua.ensure_cursor(); w, h = cua.screen_size()
         if err: hud.status("NEEDS YOU", "Cursor control isn't available: " + err)
         cua.fast.call("get_screen_size")
-        cua.apps()
+        cua.apps(); threading.Thread(target=self.names, daemon=True).start()
         try:
             b = self.get_brain(cfg)
             if b: threading.Thread(target=b.p.warm, daemon=True).start()

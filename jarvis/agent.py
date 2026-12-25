@@ -37,7 +37,8 @@ HOW TO ACT
 - Never click empty page areas, ads or links just to focus or scroll; use the scroll step. If a click did the wrong thing, undo it or go back first, then try another way.
 - A PLAN may come with a request, written by a senior planner. Follow it in order, still putting as many steps as you can into each do_steps call. Change it only where the screen differs from what it expected. Give plan_step with each call, and finish only when every step is done and DONE WHEN is true.
 - Without a plan, just act. Call make_plan only if the job turns out long or unclear, or two different attempts have failed. If that doesn't get you through either, stop and say plainly what blocked you.
-- "Open <name>" can mean one of the user's Chrome profiles (listed when known): use switch_profile.
+- "Open <name>" can mean one of the user's Chrome profiles (listed when known): use switch_profile, and give the name in the USER'S words, not another profile you think is close. "Switch the account" in Chrome means the profile too. It checks that the right window came up.
+- The menu bar at the top of the screen (File, Edit, View, Profiles…) isn't in the lists, but it is always there: use a menu step such as "File > Export". It works for every app, without opening the menu.
 - Messages to people: always send_whatsapp, never by typing in the chat and clicking Send yourself. "Send it" means the message you were just discussing, to the chat you were just in.
 - For web searches open https://www.google.com/search?q=... or https://www.youtube.com/results?search_query=... directly.
 - Use draw for anything to be written or shown on the screen itself: "write that in red" when no app is meant, circles, arrows, ideas, checklists. To restyle a drawing, send its id and only what changes, not its position. Tick off checklist items as you finish them.
@@ -85,7 +86,7 @@ class Pool:
     @property
     def turns(self): return [t for a in self.agents for t in a.turns]
     def warm(self):
-        for a in self.agents: a.warm()
+        for a in self.agents: a.warm()          # both, always: starting one while the user waits takes 15 seconds
     def pick(self):
         a, b = self.agents[self.last], self.agents[1 - self.last]
         if a.turns and not b.turns: self.last = 1 - self.last; a = b
@@ -534,7 +535,7 @@ class AgentBrain:
         self.last = time.monotonic(); self.log.append(f"User: {text}\nYou: {reply}" + (" [did: " + "; ".join(self.did)[:700] + "]" if self.did else "")); agent.seen = len(self.log)
     def compose(self, agent, text, cancel, steer=""):
         parts = [self.view(cancel), f"Time: {datetime.datetime.now():%A %d %B %Y, %H:%M:%S}"]
-        if browser.known: parts.append("CHROME PROFILES: " + ", ".join(browser.known[:12]))
+        if browser.known: parts.append("CHROME PROFILES: " + ", ".join(browser.known[:40]))
         about = instructions()
         if about: parts.append("THE USER'S STANDING PREFERENCES (they never remove a safety check):\n" + about)
         missed = self.log[max(agent.seen, len(self.log) - 6):]
@@ -587,6 +588,7 @@ class AgentBrain:
     def glance(self):
         """The user has started to speak. Some apps (Claude, Slack, browsers) name their controls only after being asked, which takes seconds the first time: ask now."""
         def work():
+            if cua.tight(): return                         # reading a big page costs the browser memory
             pid, wid, _ = cua.window()
             if not wid or pid in self.glanced: return
             self.glanced.add(pid); side = cua.FastCUA()                     # its own line to the driver, so nothing else waits for it
@@ -623,8 +625,8 @@ class AgentBrain:
         """Start clean conversations now and then; the last few exchanges are handed over."""
         if self.guess and time.monotonic() - self.guess.at > 9: self.drop_guess(self.guess); self.guess = None
         self.reflect()
-        if hasattr(self.p, "rest_planner"): self.p.rest_planner()
-        if hasattr(self.p, "rest_deep"): self.p.rest_deep()
+        if hasattr(self.p, "rest_planner"): self.p.rest_planner(60 if cua.tight() else 600)
+        if hasattr(self.p, "rest_deep"): self.p.rest_deep(60 if cua.tight() else 600)
         for a in getattr(self.p, "agents", []):
             if not a.turns and a.count and (a.count >= 16 or time.monotonic() - a.used > 900): a.restart(); break
 
@@ -684,9 +686,11 @@ class AgentBrain:
     def t_connection_requests(self, a, cancel):
         """The whole job runs without the brain."""
         if not self.connect: return "Not available.", None
+        try: row = int(a["start_row"]) if a.get("start_row") else None
+        except (TypeError, ValueError): row = None
         try: n = int(a["count"]) if a.get("count") else None
         except (TypeError, ValueError): n = None
-        try: return "", self.connect(cancel, n, str(a.get("account") or ""), False)
+        try: return "", self.connect(cancel, n, str(a.get("account") or ""), False, row)
         except actions.Unsure as e: return "NOT STARTED: " + str(e), None
     def job_step(self, wish):
         """Carry out one step of a job for the user's words `wish`, whatever else has been asked since."""
@@ -782,7 +786,7 @@ class AgentBrain:
         if do != "wait" or t.get("until"): self.trace.append(t)
         if self.failed and do in ("click", "keys", "open_url") and self.cfg.get("learn", True):
             bad = self.failed[-1]
-            if bad.startswith("click") and bad != self.words(t) and not re.search(r"cmd\+(?:l|a|c|v)$", self.words(t)): learn.memory.lesson(cua.front_app().get("name", ""), f"“{bad[6:]}” was not found as a control; what worked was: {self.words(t)}")
+            if bad.startswith("click") and "profile" not in bad.lower() and bad != self.words(t) and not re.search(r"cmd\+(?:l|a|c|v)$", self.words(t)): learn.memory.lesson(cua.front_app().get("name", ""), f"“{bad[6:]}” was not found as a control; what worked was: {self.words(t)}")
             self.failed = self.failed[:-1] + [bad + " (then " + self.words(t) + " worked)"] if "(then" not in bad else self.failed
     def resume(self, q, rest, more, st, cancel):
         """After the user's yes: finish the approved step, then the rest of the plan."""
@@ -818,9 +822,10 @@ class AgentBrain:
             if critical.link_needs_yes(url, self.wish, asked_for(url, self.said)): raise Ask("open " + re.sub(r"^https?://(?:www\.)?|/.*$", "", url), go)
             return go(cancel)
         if do == "switch_profile":
-            ok, msg, _ = browser.switch_profile(S("name"), {"brave": "Brave Browser", "chrome": "Google Chrome"}.get(S("browser")), cancel)
+            ok, msg, _ = browser.switch_profile(S("name"), {"brave": "Brave Browser", "chrome": "Google Chrome"}.get(S("browser")), cancel, said=self.wish)
             if not ok: raise Fail(msg)
             st.update(app=None); return msg
+        if do == "menu": in_front(); return self.menu(S("text") or S("name"), cancel, st)
         if do == "click":
             st.setdefault("before", self.signature()); self.finding = ("", 0.0)
             return self.click(s, S, app, cancel, st)
@@ -874,6 +879,33 @@ class AgentBrain:
         named = sorted((c for c in screen.controls() if hit(c)), key=lambda c: c["w"] * c["h"])[:1]
         if named and named[0]["role"] in ("Button", "Link", "MenuItem", "MenuButton", "PopUpButton", "CheckBox", "RadioButton", "StaticText"): return named[0]["text"][:80]      # macOS says what it is
         return " ".join([c["text"][:80] for c in named] + [l["text"] for l in screen.ocr(cancel=cancel) if l["x"] - 8 <= x <= l["x"] + l["w"] + 8 and l["y"] - 8 <= y <= l["y"] + l["h"] + 8])
+    def menu(self, text, cancel, st):
+        """Choose something in the menu bar at the top of the screen: "File > Export…"."""
+        path = [x.strip() for x in re.split(r"\s*(?:>|→|›|»)\s*", text) if x.strip()]
+        pid, wid, w = cua.window(); front = cua.front_app().get("name", "")
+        if len(path) < 2 or not pid: raise Fail('Give the whole way, such as "File > New Window".' if pid else "No app is in front.")
+        if path[0].lower() == "profiles" and ("Chrome" in front or "Brave" in front) and not browser.IGNORE.search(path[-1]):
+            ok, msg, _ = browser.switch_profile(path[-1], front, cancel, said=self.wish)
+            if not ok: raise Fail(msg)
+            st.update(app=None); return msg
+        def go(c, ways=3):
+            check(c); r = cua.fast.call("invoke_menu", pid=pid, **({"window_id": wid} if wid else {}), path=path); why = cua.refused(r)
+            if not why: cua.pause(.2, c); return "Chose " + " > ".join(path) + "."
+            have = browser.menu_items(r); m = re.search(r'segment (\d+) ', why); n = int(m.group(1)) if m else len(path) - 1
+            plain = lambda t: re.sub(r"[…. ]+$", "", t).lower(); near = [h for h in have if n < len(path) and plain(h) == plain(path[n])] or [h for h in have if n < len(path) and screen.score(path[n], h) >= .86]
+            if len(near) == 1 and near[0] != path[n] and ways: path[n] = near[0]; allowed(c); return go(c, ways - 1)
+            raise Fail(f"There is no {' > '.join(path)}." + (f" That menu has: {', '.join(have[:30])}." if have else " " + why[:120]))
+        def kind():
+            last = path[-1]
+            if re.match(r"quit\b|force quit|close all", last, re.I) and not CLOSE_WORDS.search(self.wish): return "quit"
+            if re.search(r"shut ?down|restart|log ?out|lock screen|clear browsing|empty|revert", last, re.I) and not (critical.free and re.search(re.escape(last.split()[0]), self.wish, re.I) and not re.search("empty|clear", last, re.I)): return "menu"
+            return critical.needs_yes(last, self.wish, "MenuItem")
+        def allowed(c):
+            k = kind()
+            if k and k not in self.agreed and not yes: raise Ask("choose " + " > ".join(path), agreed)
+        yes = []
+        def agreed(c): yes.append(1); return go(c)
+        allowed(cancel); return go(cancel)
     def click(self, s, S, app, cancel, st):
         blind = False; b, n = "right" if S("button") == "right" else "left", 2 if s.get("clicks") == 2 else 1
         if S("text"):
@@ -934,5 +966,5 @@ class AgentBrain:
         if app not in ("google chrome", "brave browser", "safari", "arc", "firefox"): return False
         return bool(re.search(r"whatsapp|messenger|instagram|telegram|slack|discord|messaging|\bchat\b|linkedin|teams|\binbox\b|compose|checkout|payment", (cua.window()[2] or {}).get("title", ""), re.I)) and not re.search(r"chatgpt|claude|gemini", (cua.window()[2] or {}).get("title", ""), re.I)
 
-LABEL = {"open_app": "Opening {}", "open_url": "Opening {}", "switch_profile": "Switching to {}", "click": "Clicking {}", "type": "Typing", "keys": "Pressing {}",
+LABEL = {"menu": "Choosing {}", "open_app": "Opening {}", "open_url": "Opening {}", "switch_profile": "Switching to {}", "click": "Clicking {}", "type": "Typing", "keys": "Pressing {}",
          "scroll": "Scrolling", "drag": "Dragging", "wait": "Waiting", "volume": "Changing the volume", "media": "Music", "close_app": "Closing {}"}

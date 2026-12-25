@@ -219,7 +219,9 @@ def run(i, cfg, cancel, escalate=False) -> str:
         err = browser.open_url(base[i["site"]] + quote_plus(q) if q else i["url"], i.get("browser"), cancel)
         return err or (f"Searching {i['site'].capitalize()} for {q}." if q else f"Opening {i['label']}.")
     if k == "profile":
-        ok, msg, b = browser.switch_profile(i["name"], i["browser"], cancel)
+        if i.get("account") and escalate and not any(b in cua.front_app().get("name", "") for b in ("Chrome", "Brave")): raise Unsure("the user may mean an account inside this app, not a Chrome profile.")
+        ok, msg, b = browser.switch_profile(i["name"], i["browser"], cancel, said=i.get("said") or i["name"] + " profile")
+        if not ok and msg.startswith("Which profile?"): return hud.Loud("Which profile should I switch to?")
         if not ok and escalate: raise Unsure(msg)
         nxt = intents.parse(i["then"]) if ok and i.get("then") else None
         if nxt:

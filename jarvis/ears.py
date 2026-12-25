@@ -23,6 +23,7 @@ def unecho(heard, spoken):
     if called is not None: return " ".join(ws[called:])                 # calling its name always gets through
     if sum(own) == 0: return heard
     last = max((i for i, o in enumerate(own) if o), default=-1); tail = ws[last + 1:]
+    if tail and " ".join(map(norm, tail)) in " ".join(map(norm, ws[:last + 1])): return ""      # the end of its own sentence, heard twice
     if len(tail) >= 2 and sum(own) >= 2: return " ".join(tail)          # the user talked over the end of the reply
     if len(rest) >= 3 and len(rest) > .6 * len(ws): return heard        # only a few words in common
     return ""

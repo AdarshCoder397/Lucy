@@ -6,9 +6,9 @@ def _t(tool, desc, req=(), /, **props):
 _s = lambda d: {"type": "string", "description": d}
 _n = lambda d: {"type": "number", "description": d}
 STEP = {"type": "object", "required": ["do"], "properties": {
-    "do": {"type": "string", "enum": ["open_app", "open_url", "switch_profile", "click", "type", "keys", "scroll", "drag", "wait", "volume", "media", "close_app"]},
-    "name": _s("open_app, close_app: app name. switch_profile: profile name. media: play, pause, next or previous"), "url": _s("open_url: full address"), "browser": {"type": "string", "enum": ["chrome", "brave"]},
-    "text": _s("type: the exact text. click: visible text to click (preferred over x,y)"), "x": _n("0-1000 across the screen"), "y": _n("0-1000 down the screen"),
+    "do": {"type": "string", "enum": ["open_app", "open_url", "switch_profile", "menu", "click", "type", "keys", "scroll", "drag", "wait", "volume", "media", "close_app"]},
+    "name": _s("open_app, close_app: app name. switch_profile: profile name as the user said it. media: play, pause, next or previous"), "url": _s("open_url: full address"), "browser": {"type": "string", "enum": ["chrome", "brave"]},
+    "text": _s("menu: the way through the menu bar, e.g. File > Export. type: the exact text. click: visible text to click (preferred over x,y)"), "x": _n("0-1000 across the screen"), "y": _n("0-1000 down the screen"),
     "x2": _n("drag end"), "y2": _n("drag end"), "what": _s("click by x,y: what the control is, e.g. 'send button'"), "button": {"type": "string", "enum": ["left", "right"]},
     "clicks": {"type": "integer", "enum": [1, 2]}, "keys": {"type": "array", "items": {"type": "string"}, "description": 'e.g. ["cmd","n"]'}, "times": {"type": "integer"},
     "direction": {"type": "string", "enum": ["up", "down"], "description": "scroll, volume"}, "level": _n("volume: 0-100, instead of direction"), "seconds": _n("wait: at most 8"), "until": _s("wait: stop as soon as this text is visible")}}
@@ -26,7 +26,7 @@ TOOLS = [
        more_after={"type": "boolean", "description": "True if the request still needs more work after these steps"}),
     _t("keep_doing", "Repeat a short action every few seconds until the user says stop, for example the next reel. Jarvis carries on with it by itself; it pauses while the user asks for something else. Ends your turn.", ["steps", "every"],
        steps={"type": "array", "items": STEP, "description": "1-4 steps: click by exact name, keys or scroll only"}, every=_n("Seconds between repeats"), what=_s("Two or three words for the orb, e.g. 'Next reel'"), say=_s("Your short reply")),
-    _t("connection_requests", "Send LinkedIn connection requests to the people in the user's Google Sheet, tick each row and go on to the next. Jarvis does the whole job by itself, fast. ALWAYS use this for more than one connection request. Ends your turn.", [], count=_n("How many; leave out for today's"), account=_s("Sending account, if the user named one")),
+    _t("connection_requests", "Send LinkedIn connection requests to the people in the user's Google Sheet, tick each row and go on to the next. Jarvis does the whole job by itself, fast. ALWAYS use this for more than one connection request. Ends your turn.", [], count=_n("How many; leave out for today's"), account=_s("Sending account, if the user named one"), start_row=_n("First sheet row, if the user named one")),
     _t("for_each_row", "Do the same steps for every matching row of the open Google Sheet and tick its checkbox. For any repetitive job over a sheet: work the steps out once, then hand them over; Jarvis goes on without you. Never for sending messages. Ends your turn.", ["steps"],
        steps={"type": "array", "items": STEP, "description": "Only open_url, click by exact name, type, keys, scroll, wait. Write {Column name} where a value from the row belongs, e.g. url '{Website}'"},
        where={"type": "object", "description": "Only rows with these values, e.g. {\"Owner\": \"Asha\"}"}, tick=_s("Name of the checkbox column to tick; ticked rows are skipped"), limit=_n("Most rows to do"), what=_s("Two or three words for the orb")),

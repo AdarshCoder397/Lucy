@@ -28,13 +28,17 @@ def page(app):
     r = cua.fast.call("get_window_state", pid=pid, window_id=wid, include_screenshot=False, tree_format="elements", max_elements=4000); els = r.get("elements") or []
     return {"title": (w.get("title") or "").strip(), "url": next((str(e.get("url") or "") for e in els if e.get("role") == "AXWebArea" and e.get("url")), ""), "controls": screen.named(els, w["bounds"], pid, wid)}
 
-def until(test, app, cancel, patience, every=.12):
-    """The first page for which `test` gives something, as (that, page). (None, last page) if it never does."""
-    end = time.monotonic() + patience
+def title(app): return ((cua.window(app)[2] or {}).get("title") or "").strip()
+
+def until(test, app, cancel, patience, every=.12, first=None):
+    """The first page for which `test` gives something, as (that, page). (None, last page) if it never does.
+    Reading a page makes the browser work hard, so it is read less often the longer it takes, and not at all before `first(window title)` holds."""
+    now = time.monotonic(); end, peek = now + patience, now + min(4, patience / 2)
+    while first and time.monotonic() < peek and not first(title(app)): gate(cancel); cua.pause(.1, cancel)
     while True:
         gate(cancel); cua.check(cancel); p = page(app); got = test(p)
         if got or time.monotonic() > end: return got or None, p
-        cua.pause(every, cancel)
+        cua.pause(every, cancel); every = min(.6, every * 1.35)
 
 def front(app, cancel):
     if cua.front_app().get("name") != app:
@@ -129,6 +133,14 @@ class Sheet:
             cua.pause(.6, cancel)
         raise Halt(f"I couldn't tick {cell}")
 
+def locked(p):
+    """Why the sheet in this page can't be changed, or ''. Checked before a job starts, so nothing is sent that can't be ticked."""
+    if re.search(r"accounts\.google\.com", p["url"]): return "This profile isn't signed in to Google, so I can't open the sheet there."
+    said = {c["text"].strip().lower() for c in p["controls"] if c["role"] in ("Button", "Link", "PopUpButton", "MenuButton", "StaticText") and len(c["text"]) < 40}
+    if "sign in" in said: return "This profile isn't signed in to Google, so I couldn't tick anything in the sheet."
+    if said & {"request edit access", "view only", "view-only", "comment only"}: return "This profile can only view the sheet, so I couldn't tick anything in it."
+    return ""
+
 def column(head, *wanted, avoid=r"$^"):
     for w in wanted:
         for i, h in enumerate(head):
@@ -171,7 +183,7 @@ class Connect:
             return n if n and "linkedin.com/in/" in p["url"] and (bar(p, n)[0] or invite(p, n)) else None
         opened = False
         try:
-            name, p = until(ready, app, cancel, 15); opened = "linkedin.com" in p["url"]
+            name, p = until(ready, app, cancel, 15, first=lambda t: re.search(r"LinkedIn|not found", t) and not t.startswith("LinkedIn")); opened = "linkedin.com" in p["url"]
             if not name: raise Skip("the profile didn't load")
             return self.send(row, name, p, cancel)
         finally:
@@ -222,7 +234,7 @@ def due(planned, today):
         except ValueError: pass
     return True
 
-def requests(sheet, count=None, account="", today_only=True, cancel=None, today=None):
+def requests(sheet, count=None, account="", today_only=True, cancel=None, today=None, start=None, hint=None):
     """The rows to do, from a sheet with LinkedIn links and a 'request sent' checkbox: (rows, account, checkbox column)."""
     t = sheet.rows(cancel=cancel); head, today = t[0], today or datetime.date.today()
     link = column(head, r"linkedin.*(?:url|link|profile)", r"^linkedin$", r"profile", avoid=r"sales|company"); tick = column(head, r"request.*sent", r"(?:invit|connect).*sent", r"^sent")
@@ -231,13 +243,16 @@ def requests(sheet, count=None, account="", today_only=True, cancel=None, today=
     names = [column(head, r"^first"), column(head, r"^last"), column(head, r"^(?:full )?name")]; get = lambda r, i: r[i].strip() if i is not None and i < len(r) else ""
     if who is not None:
         have = sorted({get(r, who) for r in t[1:]} - {""}); pick = lambda w: next((a for a in have if w and (norm(a) == norm(w) or len(norm(w)) > 3 and screen.score(w, a) >= .75)), "")
-        chosen = pick(account) if account else pick(stored().get("account", "")) or next((a for a in have if len(a) > 2 and a.lower() in getpass.getuser().lower()), "") or (have[0] if len(have) == 1 else "")
+        if not account and start and start <= len(t): account = get(t[start - 1], who)          # "from row 572": that row says who sends
+        if not account and hint is not None: account = next((a for a in have if norm(a) in norm(hint)), "") or (have[0] if len(have) == 1 else "")          # another profile was opened for this, so last time's account is no guide
+        chosen = pick(account) if account else "" if hint is not None else pick(stored().get("account", "")) or next((a for a in have if len(a) > 2 and a.lower() in getpass.getuser().lower()), "") or (have[0] if len(have) == 1 else "")
         if not chosen: raise Halt((f"There is no account called {account} in this sheet." if account else "Which account should I send from?") + f" It has {', '.join(have[:6])}.")
     else: chosen = account
     mine = [(n, r) for n, r in enumerate(t[1:], 2) if who is None or get(r, who) == chosen]; want = count or DAILY
     if today_only or not count: want = max(0, want - sum(get(r, at).startswith(today.isoformat()) for _, r in mine if at is not None and get(r, tick).upper() == "TRUE"))
     skipped = stored().get("skipped") or {}; out = []
     for n, r in mine:
+        if start and n < start: continue
         u = get(r, link)
         if get(r, tick).upper() == "TRUE" or not re.match(r"https?://(?:[\w-]+\.)?linkedin\.com/in/[^\s\"']+$", u) or u in skipped or not due(get(r, plan), today) or re.search(r"pause|do not contact|check assignment|closed|blocked", get(r, nxt), re.I): continue
         out.append({"row": n, "url": u, "name": " ".join(filter(None, (get(r, i) for i in names))), "link": link})
@@ -259,6 +274,7 @@ class Job:
         try:
             for i, r in enumerate(self.rows, 1):
                 self._wait()
+                if i > 1 and cua.tight(): cua.pause(1.2, self.cancel)            # the Mac is short of memory: let the closed page go before opening the next
                 hud.status("RUNNING", f"{i} of {len(self.rows)}: {r['name'] or 'row ' + str(r['row'])}", done=i - 1, total=len(self.rows), detail=self.label); t0 = time.monotonic()
                 try: got = self.each(r, self.cancel); bad = 0
                 except (Skip, RuntimeError) as e:
