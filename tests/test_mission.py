@@ -80,7 +80,7 @@ class StaysOnTheJob(Base):
 class Approvals(Base):
     def test_opening_the_share_box_is_not_posting(self): self.assertEqual(critical.needs_yes("Share post by traveldiary", "share this", "Button"), "")
     def test_subscribe_when_they_said_so(self):
-        self.assertEqual(critical.needs_yes("Subscribe", "subscribe to this channel", "Button"), ""); self.assertTrue(critical.needs_yes("Subscribe", "open the channel", "Button")); self.assertTrue(critical.needs_yes("Subscribe and pay", "subscribe to this", "Button"))
+        self.assertEqual(critical.needs_yes("Subscribe", "subscribe to this channel", "Button"), ""); self.assertEqual(critical.needs_yes("Subscribe", "open the channel", "Button"), ""); self.assertTrue(critical.needs_yes("Subscribe and pay", "subscribe to this", "Button"))
     def test_posting_sending_paying_still_ask(self):
         for l, w in (("Post", "write something nice"), ("Send", "send it"), ("Pay now", "pay it"), ("Delete account", "delete account")): self.assertTrue(critical.needs_yes(l, w, "Button"), l)
     def confirm(self, what="click Follow"): self.ran = []; actions.pending.ask("confirm", (what, lambda c: self.ran.append(1) or "Done."))

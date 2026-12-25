@@ -389,9 +389,9 @@ class Independent(Agent):
         with mock.patch.dict(CFG, talk="answers"):
             self.run_steps("scroll a bit", {"do": "scroll"}, say="Scrolled."); self.assertEqual(spoken, [])
             self.run_steps("scroll some of it", {"do": "scroll"}, say="I couldn't scroll."); self.assertEqual(spoken, ["I couldn't scroll."])
-    def test_ordinary_questions_from_the_brain_are_turned_down_once(self):
-        self.b.nagged = False; self.assertEqual(self.b.t_ask_user({"question": "Should I open settings with the shortcut?"}, None)[1], None)
-        self.assertTrue(self.b.t_ask_user({"question": "Which colour?"}, None)[1]); self.b.nagged = False; self.assertTrue(self.b.t_ask_user({"question": "Who should I send it to?"}, None)[1])
+    def test_ordinary_questions_from_the_brain_are_turned_down_twice(self):
+        self.b.nagged = 0; self.assertEqual(self.b.t_ask_user({"question": "Should I open settings with the shortcut?"}, None)[1], None)
+        self.assertIsNone(self.b.t_ask_user({"question": "Which colour?"}, None)[1]); self.assertTrue(self.b.t_ask_user({"question": "Which colour?"}, None)[1]); self.b.nagged = 0; self.assertTrue(self.b.t_ask_user({"question": "Who should I send it to?"}, None)[1])
 
 class ClickThat(unittest.TestCase):
     AT = {"window_id": 7, "title": "Claude", "bounds": {"x": 0, "y": 0, "width": 1700, "height": 1100}, "app": "Claude", "pid": 1, "w": {}}

@@ -15,6 +15,7 @@ def did(*x):
 def c(text, x, y, role="Button", w=120, h=30): return {"text": text, "role": role, "x": x - w / 2, "y": y - h / 2, "w": w, "h": h, "cx": x, "cy": y}
 def controls(*a, **k):
     if M.page == "reels": return [c("Reels", 200, 380, "Link"), c("Like", 1100, 500), c("Save", 1100, 700), c("Share post by traveldiary", 1100, 620), c("Navigate to next reel", 1330, 560), c("Navigate to previous reel", 1330, 500), c("Follow", 760, 860)] + ([c("Search", 850, 200, "TextField"), c("Arjun", 850, 300, "Row"), c("Papa", 850, 360, "Row")] if M.chat == "sharing" else [])
+    if M.app == "Google Chrome" and "Sheets" in M.page: return [c("A1", 200, 160, "TextField")] + [c(h, 150 + 180 * i, 220, "StaticText") for i, h in enumerate(["First name", "Company", "LinkedIn Profile URL", "Sending account", "Request sent?", "Saved"])]
     if M.app == "Google Chrome":
         top = [c("Close Tab", 200, 40), c("New Tab", 260, 40), c("Back", 30, 80), c("Address and search bar", 700, 80, "TextField", 900)]
         if M.page == "youtube": top += [c("Search", 900, 130, "TextField"), c("Home", 60, 180, "Link"), c("RahulCodes", 80, 585, "Link"), c("Sponsored: Kling AI Create Videos", 855, 534, "Link", 380, 200),
@@ -113,7 +114,13 @@ G["stuck"] = ("Google Chrome", "reels", [
   ("save this reel", lambda: any_("click", "^Save$")), ("share this one with someone", lambda: any_("click", "Share post")), ("bookmark it please", lambda: any_("click", "^Save$") or re.search("already|saved", said(), re.I)),
   ("keep going to the next reel every two seconds until I say stop", lambda: kinds().count("click") >= 1 and any_("click", "next reel")), ("which apps are open right now", lambda: re.search("notes", said(), re.I))])
 G["learn"] = ("Finder", "", [(t, f) for _ in (1, 2) for t, f in (("make a fresh note in the notes app", lambda: any_("open", "Notes") and any_("keys", r"cmd\+n")), ("pull up the jaipur food videos on youtube", lambda: any_("url", "jaipur")), ("bring calculator up and press seven", lambda: any_("open", "Calculator") and (any_("click", "7") or any_("type", "7"))))])
+G["sheet"] = ("Google Chrome", "Leads - Google Sheets", [
+  ("work through my leads and invite all of them on LinkedIn for me", lambda: any_("requests", "")), ("bhai aaj ke saare LinkedIn invites bhej do sheet se", lambda: any_("requests", "")),
+  ("for each lead in this sheet whose sending account is Asha, open their LinkedIn profile, click Save, and tick Saved", lambda: any_("each", "LinkedIn Profile URL")), ("open calculator", lambda: any_("open", "Calculator"))])
 def main(groups, limit=88):
+    daemon.Jarvis.connect = lambda s, c, n=None, a="", t=False: did("requests", f"{n} {a}") or "Sending 30 requests."
+    daemon.Jarvis.for_each = lambda s, c, plan, step: did("each", json.dumps(plan)) or "On it: 12 rows."
+    from jarvis import jobs; jobs.remember = lambda *a: None; jobs.remembered = lambda t: None
     threading.Timer(limit, lambda: (print("OUT OF TIME", flush=True), os._exit(1))).start()
     j = daemon.Jarvis(); cfg = config.load(); b = j.get_brain(cfg); b.p.warm()
     while b.p.turns: time.sleep(.05)
