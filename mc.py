@@ -1,11 +1,11 @@
 #!/usr/bin/python3
-"""Jarvis control: mc.py launch | warm | stop | status | say <command> | bench | test"""
+"""Lucy control: mc.py launch | warm | stop | status | say <command> | bench | test"""
 from __future__ import annotations
 import json, os, statistics, subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from jarvis import cua, hud
-from jarvis.config import BASE, INBOX, ORB_APP, SESSION, SPEAKING_FLAG, STATUS_JSON, WARM_PID
+from lucy import cua, hud
+from lucy.config import BASE, INBOX, ORB_APP, SESSION, SPEAKING_FLAG, STATUS_JSON, WARM_PID
 
 ME = str(BASE / "mc.py")
 
@@ -25,9 +25,9 @@ def stop_daemon():
     WARM_PID.unlink(missing_ok=True); hud.silence()
 
 def stop():
-    """The one way everything shuts down; the orb's x button and 'quit Jarvis' both use it."""
+    """The one way everything shuts down; the orb's x button and 'quit Lucy' both use it."""
     stop_daemon(); cua.cli("end_session", session=SESSION)
-    subprocess.run(["/usr/bin/pkill", "-x", "JarvisOrb"], capture_output=True)
+    subprocess.run(["/usr/bin/pkill", "-x", "LucyOrb"], capture_output=True)
 
 def driver_ready():
     if not cua.refused(cua.cli("get_screen_size")): return True
@@ -39,13 +39,13 @@ def driver_ready():
 
 def launch():
     stop_daemon()
-    hud.status("PROCESSING", "Starting Jarvis…", detail="starting")
+    hud.status("PROCESSING", "Starting Lucy…", detail="starting")
     if not driver_ready():
         hud.status("NEEDS YOU", "Cua Driver isn't running. Open CuaDriver from Applications."); print("cua-driver is not reachable", file=sys.stderr)
     if INBOX.exists():                       # keep only recent speech on disk
         lines = INBOX.read_text(errors="replace").splitlines()[-50:]
         INBOX.write_text("\n".join(lines) + ("\n" if lines else ""))
-    if subprocess.run(["/usr/bin/pgrep", "-x", "JarvisOrb"], capture_output=True).returncode:
+    if subprocess.run(["/usr/bin/pgrep", "-x", "LucyOrb"], capture_output=True).returncode:
         subprocess.run(["/usr/bin/open", "-a", str(ORB_APP)], check=True)
     with open(BASE / "warm.log", "w") as log:
         p = subprocess.Popen(["/usr/bin/python3", ME, "warm"], stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
@@ -64,11 +64,11 @@ def main():
     c = sys.argv[1] if len(sys.argv) > 1 else "launch"
     if c == "launch": launch()
     elif c == "warm":
-        from jarvis.daemon import Jarvis
-        j = Jarvis(); j.run()
+        from lucy.daemon import Lucy
+        j = Lucy(); j.run()
         if not WARM_PID.exists() or WARM_PID.read_text() == str(os.getpid()):
             WARM_PID.unlink(missing_ok=True)
-            if j.by_voice: subprocess.run(["/usr/bin/pkill", "-x", "JarvisOrb"], capture_output=True)
+            if j.by_voice: subprocess.run(["/usr/bin/pkill", "-x", "LucyOrb"], capture_output=True)
     elif c == "stop": stop()
     elif c == "say":
         with open(INBOX, "a") as f: f.write(json.dumps({"text": " ".join(sys.argv[2:]), "source": "cli", "epoch": time.time()}) + "\n")

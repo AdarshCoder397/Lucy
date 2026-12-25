@@ -16,7 +16,7 @@ struct HUDPayload {
 
 // The orb lives beside mc.py, so the folder can sit anywhere.
 let baseDir = Bundle.main.bundleURL.deletingLastPathComponent().path
-let configPath = NSString(string: "~/.jarvis/config.json").expandingTildeInPath
+let configPath = NSString(string: "~/.lucy/config.json").expandingTildeInPath
 let jsonPath = "\(baseDir)/status.json"
 let brainsPath = "\(baseDir)/brains.json"
 let inboxJSONL = "\(baseDir)/inbox.jsonl"
@@ -93,7 +93,7 @@ final class SpeechListener {
     private var preferOnDevice = true
     private var generation = 0        // callbacks from a replaced engine are ignored
 
-    private let commandHints = ["Jarvis", "WhatsApp", "YouTube", "LinkedIn", "Instagram", "Gmail", "open", "close", "stop", "cancel",
+    private let commandHints = ["Lucy", "WhatsApp", "YouTube", "LinkedIn", "Instagram", "Gmail", "open", "close", "stop", "cancel",
         "instead", "wait", "search", "profile", "scroll down", "scroll up", "volume up", "volume down", "screenshot", "new tab",
         "close tab", "send a message to", "what's on my screen", "click", "kholo", "band karo", "ruko", "haan", "nahi"]
 
@@ -118,7 +118,7 @@ final class SpeechListener {
         let id = localeId
         Task { @MainActor [weak self] in
             guard let self, self.armed, self.ear == nil else { return }
-            guard self.earFailures < 3, await Ear.ready(id) else { NSLog("Jarvis: using the older listener for \(id)"); self.useOlder(); return }
+            guard self.earFailures < 3, await Ear.ready(id) else { NSLog("Lucy: using the older listener for \(id)"); self.useOlder(); return }
             guard self.armed, self.ear == nil, id == self.localeId else { return }
             let e = Ear(locale: id, hints: { [weak self] in self?.hints() ?? [] }); self.ear = e; e.removeEcho = SpeechListener.ignoreMac
             e.onLevel = { [weak self] in self?.onLevel?($0) }
@@ -128,17 +128,17 @@ final class SpeechListener {
                 if kind == "final", self.isNoiseFragment(text) { return }
                 appendPromptToInbox(text, source: "apple_speech", locale: id, partial: kind != "final", ear: (kind, alt), playing: e.clean ? nil : Playing.app())
                 if FileManager.default.fileExists(atPath: speakingFlag) { self.quietUntil = Date().addingTimeInterval(1.5) }
-                guard Date() > self.quietUntil else { return }          // probably Jarvis's own voice: don't show it as yours
+                guard Date() > self.quietUntil else { return }          // probably Lucy's own voice: don't show it as yours
                 if kind == "final" { self.onFinal?(text) } else { self.onPartial?(text) }
             }
             e.onProblem = { [weak self] why in
                 guard let self else { return }
-                NSLog("Jarvis listener: \(why)")
+                NSLog("Lucy listener: \(why)")
                 self.closeEar()
                 if why != "refresh" { self.earFailures += 1; self.onStateChange?(false, why) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + (why == "refresh" ? 0.05 : 1.5)) { if self.armed && self.ear == nil { self.openEar() } }
             }
-            do { try await e.start() } catch { self.closeEar(); self.earFailures = 3; NSLog("Jarvis listener: \(error)"); self.useOlder() }
+            do { try await e.start() } catch { self.closeEar(); self.earFailures = 3; NSLog("Lucy listener: \(error)"); self.useOlder() }
         }
     }
     private func closeEar() {
@@ -210,7 +210,7 @@ final class SpeechListener {
     }
 
     func setAgentSpeaking(_ speaking: Bool) {
-        guard armed, older else { return }          // the always-open listener keeps going; the daemon removes Jarvis's own voice
+        guard armed, older else { return }          // the always-open listener keeps going; the daemon removes Lucy's own voice
         if speaking {
             waitingForAgent = true
             waitFallbackTimer?.invalidate()
@@ -448,11 +448,11 @@ final class HoverView: NSView {
     override func mouseExited(with event: NSEvent) { onHover?(false) }
 }
 
-final class JarvisAppController: NSObject, NSTextFieldDelegate, NSMenuDelegate, NSWindowDelegate {
+final class LucyAppController: NSObject, NSTextFieldDelegate, NSMenuDelegate, NSWindowDelegate {
     private static func panel<P: NSPanel>(_ type: P.Type, _ size: NSSize) -> P {
         let p = P(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false; p.level = .statusBar; p.hidesOnDeactivate = false; p.isReleasedWhenClosed = false
-        p.sharingType = ProcessInfo.processInfo.environment["JARVIS_ORB_CAPTURE"] == "1" ? .readOnly : .none      // Jarvis reads the screen, never its own words
+        p.sharingType = ProcessInfo.processInfo.environment["LUCY_ORB_CAPTURE"] == "1" ? .readOnly : .none      // Lucy reads the screen, never its own words
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]; return p
     }
     private let pad: CGFloat = 16
@@ -460,8 +460,8 @@ final class JarvisAppController: NSObject, NSTextFieldDelegate, NSMenuDelegate, 
     private lazy var panel = Self.panel(NSPanel.self, NSSize(width: side, height: side))
     private lazy var orb = OrbView(frame: NSRect(x: pad, y: pad, width: OrbView.size, height: OrbView.size))
     private let quit = NSButton(title: "", target: nil, action: nil)
-    private let bubblePanel = JarvisAppController.panel(NSPanel.self, NSSize(width: 200, height: 40)), bubble = Bubble(frame: .zero)
-    private let prompt = JarvisAppController.panel(KeyPanel.self, NSSize(width: 330, height: 38)), field = NSTextField()
+    private let bubblePanel = LucyAppController.panel(NSPanel.self, NSSize(width: 200, height: 40)), bubble = Bubble(frame: .zero)
+    private let prompt = LucyAppController.panel(KeyPanel.self, NSSize(width: 330, height: 38)), field = NSTextField()
     private let speech = SpeechListener(), menu = NSMenu()
 
     private var payload = HUDPayload(), hovered = false, pinned = UserDefaults.standard.bool(forKey: "pinned"), wasSpeaking = false, bubbleOn = false
@@ -484,8 +484,8 @@ final class JarvisAppController: NSObject, NSTextFieldDelegate, NSMenuDelegate, 
         orb.onDoubleClick = { [weak self] in self?.openPrompt() }
         orb.menu = menu; menu.delegate = self; menu.autoenablesItems = false
 
-        quit.isBordered = false; quit.wantsLayer = true; quit.alphaValue = 0; quit.target = self; quit.action = #selector(quitApp); quit.toolTip = "Quit Jarvis"
-        quit.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Quit Jarvis")?.withSymbolConfiguration(.init(pointSize: 7.5, weight: .bold)); quit.contentTintColor = .white
+        quit.isBordered = false; quit.wantsLayer = true; quit.alphaValue = 0; quit.target = self; quit.action = #selector(quitApp); quit.toolTip = "Quit Lucy"
+        quit.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Quit Lucy")?.withSymbolConfiguration(.init(pointSize: 7.5, weight: .bold)); quit.contentTintColor = .white
         quit.frame = NSRect(x: pad + OrbView.size - 14, y: pad + OrbView.size - 14, width: 17, height: 17)
         quit.layer?.cornerRadius = 8.5; quit.layer?.backgroundColor = NSColor(white: 0.24, alpha: 1).cgColor; quit.layer?.borderWidth = 0.75; quit.layer?.borderColor = NSColor.white.withAlphaComponent(0.2).cgColor
         box.addSubview(quit)
@@ -494,7 +494,7 @@ final class JarvisAppController: NSObject, NSTextFieldDelegate, NSMenuDelegate, 
         let glass = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 330, height: 38)); glass.material = .hudWindow; glass.state = .active; glass.appearance = NSAppearance(named: .darkAqua)
         glass.wantsLayer = true; glass.layer?.cornerRadius = 12; glass.layer?.cornerCurve = .continuous; glass.layer?.masksToBounds = true; glass.layer?.borderWidth = 0.75; glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
         prompt.contentView = glass; prompt.hasShadow = true; prompt.delegate = self
-        field.placeholderString = "Ask Jarvis anything…"; field.font = .systemFont(ofSize: 13.5); field.textColor = .white; field.drawsBackground = false; field.isBordered = false; field.focusRingType = .none
+        field.placeholderString = "Ask Lucy anything…"; field.font = .systemFont(ofSize: 13.5); field.textColor = .white; field.drawsBackground = false; field.isBordered = false; field.focusRingType = .none
         field.frame = NSRect(x: 14, y: 9, width: 302, height: 20); field.delegate = self; glass.addSubview(field)
 
         speech.onLevel = { [weak self] in self?.orb.setLevel($0) }
@@ -523,7 +523,7 @@ final class JarvisAppController: NSObject, NSTextFieldDelegate, NSMenuDelegate, 
         if let saved = UserDefaults.standard.string(forKey: "place").map(NSPointFromString), NSScreen.screens.contains(where: { $0.visibleFrame.contains(NSPoint(x: saved.x + side / 2, y: saved.y + side / 2)) }) { p = saved }
         panel.setFrameOrigin(p); tellPlace()
     }
-    /// Jarvis needs to know where the orb is, so it can ask it to step aside before clicking something underneath.
+    /// Lucy needs to know where the orb is, so it can ask it to step aside before clicking something underneath.
     private func tellPlace() {
         let top = NSScreen.screens.first?.frame.maxY ?? 0, f = panel.frame.insetBy(dx: pad - 2, dy: pad - 2)
         if let d = try? JSONSerialization.data(withJSONObject: ["x": f.minX, "y": top - f.maxY, "w": f.width, "h": f.height]) { try? d.write(to: URL(fileURLWithPath: "\(baseDir)/orb.json"), options: .atomic) }
@@ -556,7 +556,7 @@ final class JarvisAppController: NSObject, NSTextFieldDelegate, NSMenuDelegate, 
         case .listening: title = "Listening"; text = p.transcript
         case .processing: title = "Thinking"; text = p.transcript
         case .running: title = p.totalCount > 1 ? "Working  \(min(p.doneCount + 1, p.totalCount)) of \(p.totalCount)" : "Working"; text = p.task
-        case .speaking: title = "Jarvis"; text = p.reply
+        case .speaking: title = "Lucy"; text = p.reply
         case .needsYou: title = "Needs you"; text = p.reply.isEmpty ? p.task : p.reply
         case .done: title = "Done"; text = p.reply == "Done" ? "" : p.reply
         }
@@ -592,14 +592,14 @@ final class JarvisAppController: NSObject, NSTextFieldDelegate, NSMenuDelegate, 
         InstallEventHandler(GetApplicationEventTarget(), { _, event, ctx in
             var id = EventHotKeyID()
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
-            let me = Unmanaged<JarvisAppController>.fromOpaque(ctx!).takeUnretainedValue()
+            let me = Unmanaged<LucyAppController>.fromOpaque(ctx!).takeUnretainedValue()
             switch id.id { case 1: me.prompt.isVisible ? me.prompt.orderOut(nil) : me.openPrompt(); case 2: me.orbClicked(); default: me.send("change brain") }
             return noErr
         }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), nil)
         for (id, key) in [(UInt32(1), kVK_Space), (UInt32(2), kVK_ANSI_M), (UInt32(3), kVK_ANSI_B)] {
             var ref: EventHotKeyRef?
             let err = RegisterEventHotKey(UInt32(key), UInt32(controlKey | optionKey), EventHotKeyID(signature: 0x4A525653, id: id), GetApplicationEventTarget(), 0, &ref)
-            if err != noErr { NSLog("Jarvis: shortcut \(id) is taken by another app (\(err))") }
+            if err != noErr { NSLog("Lucy: shortcut \(id) is taken by another app (\(err))") }
         }
     }
 
@@ -636,7 +636,7 @@ final class JarvisAppController: NSObject, NSTextFieldDelegate, NSMenuDelegate, 
         more.addItem(.separator())
         add("Open Settings File", #selector(openConfig), to: more); add("Show Logs", #selector(openLogs), to: more); add("Clear Speech History", #selector(clearInbox), to: more)
         let settings = NSMenuItem(title: "Settings", action: nil, keyEquivalent: ""); settings.submenu = more; menu.addItem(settings)
-        menu.addItem(.separator()); add("Quit Jarvis", #selector(quitApp))
+        menu.addItem(.separator()); add("Quit Lucy", #selector(quitApp))
     }
     private func json(_ path: String) -> [String: Any] { (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:] }
     @objc private func toggleMute() { speech.toggle() }
@@ -728,5 +728,5 @@ app.setActivationPolicy(.accessory)
 if let i = CommandLine.arguments.firstIndex(of: "--sound-check"), i + 1 < CommandLine.arguments.count, #available(macOS 26.0, *) {
     Task { await soundCheck(CommandLine.arguments[i + 1]); exit(0) }; app.run()
 }
-let controller = JarvisAppController()
+let controller = LucyAppController()
 withExtendedLifetime(controller) { app.run() }

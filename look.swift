@@ -1,7 +1,7 @@
 import AppKit
 import QuartzCore
 
-// How Jarvis looks: a dark-glass ball holding a swarm of light, and the bubble under it. No behaviour lives here.
+// How Lucy looks: a dark-glass ball holding a swarm of light, and the bubble under it. No behaviour lives here.
 
 enum HUDState: String {
     case idle, listening, processing, running, speaking, needsYou, done

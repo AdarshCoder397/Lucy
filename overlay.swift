@@ -1,4 +1,4 @@
-// Jarvis's cursor and on-screen drawings: a click-through layer above every window.
+// Lucy's cursor and on-screen drawings: a click-through layer above every window.
 // It covers every screen. The daemon starts it and sends one JSON command per line on stdin. It quits when the daemon does.
 import AppKit
 import QuartzCore
@@ -35,7 +35,7 @@ final class Canvas {
         window.isOpaque = false; window.backgroundColor = .clear; window.hasShadow = false
         window.ignoresMouseEvents = true
         window.level = .screenSaver
-        window.sharingType = ProcessInfo.processInfo.environment["JARVIS_OVERLAY_CAPTURE"] == "1" ? .readOnly : .none  // Jarvis reads the screen, not its own drawings
+        window.sharingType = ProcessInfo.processInfo.environment["LUCY_OVERLAY_CAPTURE"] == "1" ? .readOnly : .none  // Lucy reads the screen, not its own drawings
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         let v = FlippedView(frame: NSRect(origin: .zero, size: f.size))   // top-left origin, like screen coordinates
         v.wantsLayer = true; root.frame = v.bounds; v.layer!.addSublayer(root)
@@ -47,7 +47,7 @@ final class Canvas {
     func here(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - area.minX, y: p.y - area.minY) }
 
     func buildCursor() {
-        // Jarvis's own pointer: unlike the Mac's arrow in shape and colour, always there, never moving the user's mouse.
+        // Lucy's own pointer: unlike the Mac's arrow in shape and colour, always there, never moving the user's mouse.
         halo.contents = dot(NSColor(srgbRed: 0.38, green: 0.62, blue: 1, alpha: 1)); halo.bounds = CGRect(x: 0, y: 0, width: 84, height: 84); halo.position = CGPoint(x: 8, y: 9); halo.opacity = 0
         let p = CGMutablePath(); p.move(to: .zero); p.addLine(to: CGPoint(x: 8.2, y: 23.5)); p.addLine(to: CGPoint(x: 12.4, y: 13.2)); p.addLine(to: CGPoint(x: 22.8, y: 9.2)); p.closeSubpath()
         arrow.path = p; arrow.fillColor = NSColor.white.cgColor; arrow.strokeColor = NSColor.white.cgColor; arrow.lineWidth = 4.6; arrow.lineJoin = .round
@@ -55,7 +55,7 @@ final class Canvas {
         let fill = CAGradientLayer(), mask = CAShapeLayer(); fill.frame = CGRect(x: -2, y: -2, width: 28, height: 28); fill.startPoint = .zero; fill.endPoint = CGPoint(x: 1, y: 1)
         fill.colors = [NSColor(srgbRed: 0.16, green: 0.80, blue: 1, alpha: 1).cgColor, NSColor(srgbRed: 0.46, green: 0.34, blue: 1, alpha: 1).cgColor]
         var shift = CGAffineTransform(translationX: 2, y: 2); mask.path = p.copy(using: &shift); mask.lineJoin = .round; mask.lineWidth = 1.4; mask.strokeColor = NSColor.black.cgColor; fill.mask = mask
-        let t = text("Jarvis", 11, .white); pill.frame = CGRect(x: 18, y: 23, width: t.bounds.width + 15, height: 19); pill.cornerRadius = 9.5
+        let t = text("Lucy", 11, .white); pill.frame = CGRect(x: 18, y: 23, width: t.bounds.width + 15, height: 19); pill.cornerRadius = 9.5
         pill.backgroundColor = NSColor(srgbRed: 0.40, green: 0.38, blue: 1, alpha: 0.96).cgColor
         pill.shadowColor = NSColor.black.cgColor; pill.shadowOpacity = 0.22; pill.shadowRadius = 4; pill.shadowOffset = CGSize(width: 0, height: 2)
         t.position = CGPoint(x: pill.bounds.midX, y: pill.bounds.midY); pill.addSublayer(t)
@@ -176,7 +176,7 @@ final class Canvas {
 
 }
 
-/// All the screens together, and the one Jarvis cursor that travels across them.
+/// All the screens together, and the one Lucy cursor that travels across them.
 final class Fleet {
     var canvases: [Canvas] = [], pos = CGPoint.zero, glide: Timer?, rest: DispatchWorkItem?, shown = false
     init() {

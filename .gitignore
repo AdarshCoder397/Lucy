@@ -1,8 +1,8 @@
 # built on each Mac by build.sh
 /ocr
 /overlay
-/Jarvis.app/
-/JarvisOrb.app/
+/Lucy.app/
+/LucyOrb.app/
 # private: what was said and what was on screen
 *.jsonl
 *.log

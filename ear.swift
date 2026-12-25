@@ -4,7 +4,7 @@ import CoreMedia
 import Speech
 
 /// One continuous listening session. The microphone and both speech engines stay open, so no words are lost between sentences,
-/// while Jarvis is thinking, or while it is talking. Words are tracked by the time they were spoken.
+/// while Lucy is thinking, or while it is talking. Words are tracked by the time they were spoken.
 @available(macOS 26.0, *)
 final class Ear {
     struct Word { let start, end: Double; let text: String }
@@ -60,7 +60,7 @@ final class Ear {
                 self.hear(b, clean: true)
             }
             cleaner = e; closeMic(); e.prepare(); try e.start(); opened = Date()
-        } catch { NSLog("Jarvis: no speaker filter on this microphone: \(error.localizedDescription)"); e.inputNode.removeTap(onBus: 0); e.stop(); cleaner = nil; removeEcho = false; openMic() }
+        } catch { NSLog("Lucy: no speaker filter on this microphone: \(error.localizedDescription)"); e.inputNode.removeTap(onBus: 0); e.stop(); cleaner = nil; removeEcho = false; openMic() }
     }
     private var opened = Date.distantPast
     private func closeMic() { engine?.inputNode.removeTap(onBus: 0); engine?.stop(); engine = nil }
@@ -242,12 +242,12 @@ enum Playing {
     static func app() -> String? { names().first { !voice($0) } }    // a video, music or a call
 }
 
-/// JarvisOrb --sound-check FILE: plays a known sentence through the speakers and reports how much of it the microphone still picks up: with the filter off,
+/// LucyOrb --sound-check FILE: plays a known sentence through the speakers and reports how much of it the microphone still picks up: with the filter off,
 /// with it on, and once the sound is over (when the ordinary microphone must hear again). Saves only loudness and word counts, never what was heard.
 @available(macOS 26.0, *)
 func soundCheck(_ file: String) async {
     let line = "the quick brown fox jumped over the lazy dog while seven yellow balloons floated above the mountain village and the old farmer counted his silver coins"
-    let known = Set(line.split(separator: " ").map(String.init)), clip = NSTemporaryDirectory() + "jarvis-check.aiff"
+    let known = Set(line.split(separator: " ").map(String.init)), clip = NSTemporaryDirectory() + "lucy-check.aiff"
     var report: [String: Any] = ["mic": AVCaptureDevice.authorizationStatus(for: .audio).rawValue, "playing": Playing.app() ?? "nothing"]
     func save() { if let d = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) { try? d.write(to: URL(fileURLWithPath: file)) } }
     func run(_ tool: String, _ a: [String]) -> Process { let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/" + tool); p.arguments = a; try? p.run(); return p }

@@ -1,6 +1,6 @@
 import AppKit
 
-let outDir = NSString(string: "~/MultiCursor/Jarvis.iconset").expandingTildeInPath
+let outDir = NSString(string: "~/MultiCursor/Lucy.iconset").expandingTildeInPath
 let fm = FileManager.default
 try? fm.removeItem(atPath: outDir)
 try fm.createDirectory(atPath: outDir, withIntermediateDirectories: true)

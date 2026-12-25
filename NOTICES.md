@@ -1,5 +1,5 @@
 # Notices
-Jarvis uses ideas, and adapts a short list of dangerous command patterns, from **OsmoDive** (https://github.com/shreyvaughn/osmodive, commit 2a13713):
+Lucy uses ideas, and adapts a short list of dangerous command patterns, from **OsmoDive** (https://github.com/shreyvaughn/osmodive, commit 2a13713):
 handing hard work to a stronger model, reading names before pictures, waiting until two readings of the screen agree, finding a control by name after the screen changes, and never guessing between two controls with one name.
 
 MIT License
