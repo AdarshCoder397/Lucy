@@ -4,7 +4,7 @@ import sys, os, time, json, threading, re, difflib
 from pathlib import Path
 from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from jarvis import actions, agent, brain, browser, config, cua, daemon, hud, intents, overlay, screen, whatsapp as wa
+from jarvis import actions, agent, brain, browser, config, cua, daemon, hud, intents, learn, overlay, screen, whatsapp as wa
 W, H = 1710, 1068
 class Mac:
     app, page, chat, did, said, t0, first = "Finder", "", "", [], [], 0, None
@@ -14,6 +14,7 @@ def did(*x):
     M.did.append(x)
 def c(text, x, y, role="Button", w=120, h=30): return {"text": text, "role": role, "x": x - w / 2, "y": y - h / 2, "w": w, "h": h, "cx": x, "cy": y}
 def controls(*a, **k):
+    if M.page == "reels": return [c("Reels", 200, 380, "Link"), c("Like", 1100, 500), c("Save", 1100, 700), c("Share post by traveldiary", 1100, 620), c("Navigate to next reel", 1330, 560), c("Navigate to previous reel", 1330, 500), c("Follow", 760, 860)] + ([c("Search", 850, 200, "TextField"), c("Arjun", 850, 300, "Row"), c("Papa", 850, 360, "Row")] if M.chat == "sharing" else [])
     if M.app == "Google Chrome":
         top = [c("Close Tab", 200, 40), c("New Tab", 260, 40), c("Back", 30, 80), c("Address and search bar", 700, 80, "TextField", 900)]
         if M.page == "youtube": top += [c("Search", 900, 130, "TextField"), c("Home", 60, 180, "Link"), c("RahulCodes", 80, 585, "Link"), c("Sponsored: Kling AI Create Videos", 855, 534, "Link", 380, 200),
@@ -34,6 +35,7 @@ def open_app(n, cancel=None): did("open", n); M.app = n; return f"Opened {n}."
 def open_url(u, b=None, cancel=None): did("url", u); M.app = b or "Google Chrome"; M.page = "youtube" if "youtube" in u else u; return ""
 def click_at(h, b="left", n=1, cancel=None):
     did("click", h["text"])
+    if h["text"].startswith("Share post"): M.chat = "sharing"
     if M.app == "WhatsApp" and any(k in h["text"] for k in ("Priya", "Goa", "Papa")): M.chat = h["text"].split(",")[0]
     return f"Clicked {h['text'][:35]}."
 def switch(asked, b=None, cancel=None):
@@ -54,6 +56,9 @@ for o, n, f in ((screen, "controls", controls), (screen, "ocr", lines), (cua, "w
     (screen, "picture", lambda p, c=None, width=1280: (lines(), b"")), (cua, "drag", lambda *a: did("drag") or ""), (cua, "cli", lambda *a, **k: {}), (overlay, "send", lambda **k: (did("draw", k.get("shape", k["op"]), k.get("text", ""), k.get("items", ""), k.get("x"), k.get("y")) if k["op"] in ("draw", "clear", "remove") else None) or True),
     (actions, "_osa", lambda *l: did("osa", str(l)) or True), (actions.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("the pretend Mac runs no commands"))), (hud, "speak", speak), (hud, "status", lambda *a, **k: None), (hud, "silence", lambda: None), (actions, "volume", lambda i: did("volume", str(i)) or "Okay."), (actions, "media", lambda op: did("media", op) or "Okay."), (agent.AgentBrain, "signature", staticmethod(lambda: None) if hasattr(agent.AgentBrain, "signature") else None)):
     P(o, n, f)
+import tempfile
+learn.memory = learn.Memory(Path(tempfile.mkdtemp()) / "learned.json")
+P(cua, "screens", lambda: [(0.0, 0.0, float(W), float(H))]); P(cua, "running_apps", lambda: ["Claude", "Google Chrome", "Notes"])
 kinds = lambda: [d[0] for d in M.did]
 said = lambda: " ".join(t for _, t in M.said)
 any_ = lambda k, pat: any(d[0] == k and re.search(pat, " ".join(map(str, d[1:])), re.I) for d in M.did)
@@ -104,6 +109,10 @@ G["smart"] = ("Google Chrome", "youtube", [
   ("highlight the rocket video", lambda: any_("draw", "focus|circle|box|highlight") and "click" not in kinds()), ("I can't find where to make a new tab", lambda: any_("draw", "focus|circle|arrow|box") and "click" not in kinds()),
   ("open calculator", lambda: any_("open", "Calculator")), ("explain in one line why the sky is blue", lambda: re.search("scatter|blue", said(), re.I)), ("write a short polite email in notes telling my boss I'm on leave tomorrow", lambda: any_("type", "leave|tomorrow")),
   ("that's wrong, try again and make it for Friday", lambda: any_("type", "friday")), ("plan this out carefully, make a one day Jaipur itinerary with a budget in notes and then open youtube and search for Jaipur food", lambda: any_("type", "jaipur|amber|amer|hawa") and any_("url", "jaipur"))])
+G["stuck"] = ("Google Chrome", "reels", [
+  ("save this reel", lambda: any_("click", "^Save$")), ("share this one with someone", lambda: any_("click", "Share post")), ("bookmark it please", lambda: any_("click", "^Save$") or re.search("already|saved", said(), re.I)),
+  ("keep going to the next reel every two seconds until I say stop", lambda: kinds().count("click") >= 1 and any_("click", "next reel")), ("which apps are open right now", lambda: re.search("notes", said(), re.I))])
+G["learn"] = ("Finder", "", [(t, f) for _ in (1, 2) for t, f in (("make a fresh note in the notes app", lambda: any_("open", "Notes") and any_("keys", r"cmd\+n")), ("pull up the jaipur food videos on youtube", lambda: any_("url", "jaipur")), ("bring calculator up and press seven", lambda: any_("open", "Calculator") and (any_("click", "7") or any_("type", "7"))))])
 def main(groups, limit=88):
     threading.Timer(limit, lambda: (print("OUT OF TIME", flush=True), os._exit(1))).start()
     j = daemon.Jarvis(); cfg = config.load(); b = j.get_brain(cfg); b.p.warm()
@@ -121,6 +130,7 @@ def main(groups, limit=88):
                 if j.held and time.monotonic() > j.held[2]: j.handle({"text": "", "source": "apple_speech"})
                 if time.time() - M.t0 > 22: break
                 time.sleep(.01)
+            if j.repeat: time.sleep(4); print("   repeating:", kinds().count("click"), "clicks", end=" "); j.stop_repeat()
             good = bool(test()); ok += good; n += 1; f = M.first; s = M.said[0][0] if M.said else None
             t = min(x for x in (f, s) if x is not None) if (f, s) != (None, None) else None
             if t is not None: firsts.append(t)
