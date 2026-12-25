@@ -126,3 +126,11 @@ Pick Claude in the orb's menu or say "use Claude". If it isn't signed in, its si
 - Ordinary actions are done silently; the orb shows the result. Answers, problems and questions are spoken. To hear everything, set `"talk": "all"` in `~/.jarvis/config.json`.
 - There is one pointer, the Mac's own. It glows while Jarvis moves it, and lets go if you move the mouse.
 - "Click that" presses what was last highlighted, found afresh. Text you typed or said is never treated as a button.
+
+## Learning, long jobs and several screens
+
+- **Learning.** Jarvis remembers the exact steps that did a request, and does the same request from memory next time, without waiting for an AI. It also notes what didn't work in an app and what did, and in quiet moments the stronger model turns failed requests into short tips. Everything is in `~/.jarvis/learned.json` on this Mac, but tips that fit a request are sent to your AI brain with it. Requests about messages, passwords, payments and deleting are never stored. Say "what have you learned" or "forget everything you learned", or set `"learn": false` in the config.
+- **Staying on the job.** If a way fails, Jarvis tries up to two more before it says it couldn't. A quick question such as the time doesn't end a running job.
+- **Until you say stop.** "Keep scrolling reels until I tell you to stop" runs without the AI, and waits while you ask for something else.
+- **Cursor.** Jarvis has its own blue cursor on every screen. Buttons and links are pressed directly; your mouse is borrowed for a moment only where a real click is needed, then put back.
+
