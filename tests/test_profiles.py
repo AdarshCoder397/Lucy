@@ -3,7 +3,7 @@ import threading, unittest
 from unittest import mock
 import test_engine as T
 import test_jobs as J
-from jarvis import actions, agent, browser, cua, daemon, ears, hud, intents, jobs, learn
+from lucy import actions, agent, browser, cua, daemon, ears, hud, intents, jobs, learn
 
 MENU = ["ravi", "Asha", "Asha (Asha 512b)", "Asha (Asha Sam K)", "Asha (Asha Sam)", "Asha (AK - sam.example)", "Asha (AK - sammedia.example)", "Asha (Sam Asha)", "ForgeLab", "Sam (Sam Media 01)", "Sam (SamMedia 00)",
         "Sam Media (Sam Media HR)", "Nadir", "Nadir (Nadir Media House)", "tarun", "Tarun", "Meera ( Linkedin )"]
@@ -14,7 +14,7 @@ class Chrome:
     def __init__(self, now="Asha", stuck=0, mute=False, slow=0): self.now, self.stuck, self.mute, self.slow, self.chosen, self.reads = now, stuck, mute, slow, [], 0
     def call(self, tool, **a):
         if tool == "invoke_menu":
-            if a["path"][-1] == "__jarvis_list__": return {"status": "refused", "refusal": {"message": 'path segment 1 "__jarvis_list__" was not found under "Profiles". Items there: ' + ", ".join(f'"{n}"' for n in MENU + ["Edit…", "Add Profile…"]) + "."}}
+            if a["path"][-1] == "__lucy_list__": return {"status": "refused", "refusal": {"message": 'path segment 1 "__lucy_list__" was not found under "Profiles". Items there: ' + ", ".join(f'"{n}"' for n in MENU + ["Edit…", "Add Profile…"]) + "."}}
             self.chosen.append(a["path"][-1])
             if self.stuck: self.stuck -= 1
             else: self.now = a["path"][-1]
@@ -60,7 +60,7 @@ class Switching(unittest.TestCase):
 real = browser.arrived
 
 class Moving(J.Base if hasattr(J, "Base") else unittest.TestCase):
-    def d(self): return daemon.Jarvis()
+    def d(self): return daemon.Lucy()
     def test_sheet_goes_along(self):
         s = jobs.Sheet(J.URL, "Leads - Google Sheets", "Google Chrome"); at = ["https://x.example"]; opened, sent = [], []
         d = self.d(); d.connect = lambda *a: sent.append(a[1:]) or "Sending 3 requests."

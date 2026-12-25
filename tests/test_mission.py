@@ -3,7 +3,7 @@ import json, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 import test_engine as T
-from jarvis import actions, agent, brain, critical, cua, daemon, hud, intents, learn, mission, overlay, planner, screen, whatsapp as wa
+from lucy import actions, agent, brain, critical, cua, daemon, hud, intents, learn, mission, overlay, planner, screen, whatsapp as wa
 
 END, TWO = agent.END, [(0.0, 0.0, 1470.0, 956.0), (-1366.0, 184.0, 1366.0, 768.0)]
 
@@ -67,13 +67,13 @@ class StaysOnTheJob(Base):
     def test_ends_its_turn_with_a_word(self):
         b = self.brain([("do_steps", {"steps": [{"do": "click", "text": "Save"}], "say": "Saved."})]); self.ask(b, "save this"); self.assertIn('the word ok', self.a.results[0])
     def test_asking_the_time_does_not_kill_the_job(self):
-        go = threading.Event(); b = self.brain([("do_steps", {"steps": [{"do": "click", "text": "Save"}]}), ("slow", {}), "Saved."]); j = daemon.Jarvis(); j.get_brain = lambda cfg: b; j.brain = b
+        go = threading.Event(); b = self.brain([("do_steps", {"steps": [{"do": "click", "text": "Save"}]}), ("slow", {}), "Saved."]); j = daemon.Lucy(); j.get_brain = lambda cfg: b; j.brain = b
         def slow(a, c):
             while not go.wait(.02): cua.check(c)
             return "ok", None
         b.t_slow = slow
         with mock.patch.object(agent, "TOOLS", agent.TOOLS + [{"name": "slow"}]):
-            j.handle({"text": "Jarvis save this reel for me", "source": "apple_speech"}); time.sleep(.3); j.handle({"text": "what time is it", "source": "apple_speech"}); time.sleep(.3)
+            j.handle({"text": "Lucy save this reel for me", "source": "apple_speech"}); time.sleep(.3); j.handle({"text": "what time is it", "source": "apple_speech"}); time.sleep(.3)
             self.assertTrue(any(s.startswith("It's") for s in T.spoken)); self.assertTrue(j.busy()); go.set(); j.thread.join(2)
         self.assertEqual(b.log[-1].split("You: ")[1].split(" [")[0], "Saved.")
 
@@ -85,20 +85,20 @@ class Approvals(Base):
         for l, w in (("Post", "write something nice"), ("Send", "send it"), ("Pay now", "pay it"), ("Delete account", "delete account")): self.assertTrue(critical.needs_yes(l, w, "Button"), l)
     def confirm(self, what="click Follow"): self.ran = []; actions.pending.ask("confirm", (what, lambda c: self.ran.append(1) or "Done."))
     def test_a_quick_yes_over_its_voice_counts(self):
-        j = daemon.Jarvis(); j.get_brain = lambda cfg: None; self.confirm(); j.over = True
+        j = daemon.Lucy(); j.get_brain = lambda cfg: None; self.confirm(); j.over = True
         with mock.patch.dict(hud._said, {"text": "Should I click Follow?"}): j.handle({"text": "yes", "source": "apple_speech"}); j.thread and j.thread.join(1)
         self.assertEqual(self.ran, [1])
     def test_its_own_yes_is_still_an_echo(self):
-        j = daemon.Jarvis(); j.get_brain = lambda cfg: None; self.confirm("send to Papa"); j.over = True
+        j = daemon.Lucy(); j.get_brain = lambda cfg: None; self.confirm("send to Papa"); j.over = True
         with mock.patch.dict(hud._said, {"text": "Send “yes I'm coming” to Papa?"}): j.handle({"text": "yes", "source": "apple_speech"})
         self.assertEqual(self.ran, [])
     def test_yes_and_more(self):
-        b = self.brain(["Okay."]); j = daemon.Jarvis(); j.get_brain = lambda cfg: b; self.confirm("click Share"); j.handle({"text": "yes share it to Arjun", "source": "apple_speech"}); j.thread.join(2)
+        b = self.brain(["Okay."]); j = daemon.Lucy(); j.get_brain = lambda cfg: b; self.confirm("click Share"); j.handle({"text": "yes share it to Arjun", "source": "apple_speech"}); j.thread.join(2)
         self.assertEqual(self.ran, [1]); self.assertIn("share it to Arjun", self.a.got[0])
     def test_yes_but_never_sends(self):
         for t in ("yes but change it to five", "yes tell him I'm late"):
-            b = self.brain(["Okay."]); j = daemon.Jarvis(); j.get_brain = lambda cfg: b; self.confirm("send to Papa"); j.handle({"text": t, "source": "apple_speech"}); j.thread.join(2); self.assertEqual(self.ran, [])
-        b = self.brain(["Okay."]); j = daemon.Jarvis(); j.get_brain = lambda cfg: b; self.confirm("click Follow"); j.handle({"text": "yes but not this one", "source": "apple_speech"}); j.thread.join(2); self.assertEqual(self.ran, [])
+            b = self.brain(["Okay."]); j = daemon.Lucy(); j.get_brain = lambda cfg: b; self.confirm("send to Papa"); j.handle({"text": t, "source": "apple_speech"}); j.thread.join(2); self.assertEqual(self.ran, [])
+        b = self.brain(["Okay."]); j = daemon.Lucy(); j.get_brain = lambda cfg: b; self.confirm("click Follow"); j.handle({"text": "yes but not this one", "source": "apple_speech"}); j.thread.join(2); self.assertEqual(self.ran, [])
 
 class Repeats(Base):
     def test_the_words(self):
@@ -112,7 +112,7 @@ class Repeats(Base):
     def test_stops_when_the_user_moves_to_another_app(self):
         app = ["Chrome"]; n = []; r = mission.Repeat("Next", lambda c: n.append(1) or True, .02, lambda: False, lambda: app[0], patience=.1); time.sleep(.1); app[0] = "Notes"; r.thread.join(2); self.assertFalse(r.alive())
     def test_reels_run_until_stop(self):
-        b = self.brain(); j = daemon.Jarvis(); j.get_brain = lambda cfg: b
+        b = self.brain(); j = daemon.Lucy(); j.get_brain = lambda cfg: b
         with mock.patch.object(mission, "REEL_SECONDS", .05): j.handle({"text": "keep scrolling reels until I tell you to stop", "source": "apple_speech"}); time.sleep(.6)
         self.assertGreater(self.did.count(("click", "Navigate to next reel")), 3); self.assertEqual(self.a.got, []); j.handle({"text": "stop", "source": "apple_speech"}); time.sleep(.2); k = len(self.did); time.sleep(.2); self.assertEqual(len(self.did), k)
     def test_the_brain_can_start_one_but_not_with_risky_steps(self):
@@ -124,7 +124,7 @@ class Learns(Base):
     STEPS = [("do_steps", {"steps": [{"do": "open_app", "name": "Notes"}, {"do": "keys", "keys": ["cmd", "n"]}]}), "New note's ready."]
     def test_second_time_needs_no_brain(self):
         b = self.brain(self.STEPS, ["Hi."]); self.ask(b, "start a fresh note for me in the notes app"); self.ask(b, "hello how are you"); n = len(self.a.got); self.did.clear()
-        self.app = "Finder"; self.ask(b, "Jarvis, start a fresh note for me in the notes app please"); self.assertEqual(self.did, [("open", "Notes"), ("keys", "cmd+n")]); self.assertEqual(len(self.a.got), n)
+        self.app = "Finder"; self.ask(b, "Lucy, start a fresh note for me in the notes app please"); self.assertEqual(self.did, [("open", "Notes"), ("keys", "cmd+n")]); self.assertEqual(len(self.a.got), n)
     def test_a_complaint_wipes_it(self):
         b = self.brain(self.STEPS, ["Sorry."], self.STEPS); self.ask(b, "start a fresh note for me"); self.ask(b, "no that's wrong"); self.assertIsNone(self.mem.recipe("start a fresh note for me", "Finder"))
     def test_a_recipe_that_fails_goes_to_the_brain(self):

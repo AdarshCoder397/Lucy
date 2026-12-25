@@ -4,7 +4,7 @@ import sys, os, time, json, threading, re, difflib
 from pathlib import Path
 from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from jarvis import actions, agent, brain, browser, config, cua, daemon, hud, intents, learn, overlay, screen, whatsapp as wa
+from lucy import actions, agent, brain, browser, config, cua, daemon, hud, intents, learn, overlay, screen, whatsapp as wa
 W, H = 1710, 1068
 class Mac:
     app, page, chat, did, said, t0, first = "Finder", "", "", [], [], 0, None
@@ -60,7 +60,7 @@ for o, n, f in ((screen, "controls", controls), (screen, "ocr", lines), (cua, "w
     P(o, n, f)
 import tempfile
 MEMO = []
-from jarvis import record; record.log = record.Record(Path(tempfile.mkdtemp()) / "a.jsonl"); learn.memory = learn.Memory(Path(tempfile.mkdtemp()) / "learned.json")
+from lucy import record; record.log = record.Record(Path(tempfile.mkdtemp()) / "a.jsonl"); learn.memory = learn.Memory(Path(tempfile.mkdtemp()) / "learned.json")
 def driver(tool, **a):
     if tool == "invoke_menu": did("menu", " > ".join(a["path"])); return {"status": "ok"}
     return {}
@@ -94,8 +94,8 @@ G = {
   ("make a checklist on my screen buy milk call mom and gym", lambda: any_("draw", "checklist")), ("tick off buy milk", lambda: any_("draw", r"'done': True")), ("where do I turn on dark mode on this mac", lambda: re.search("appearance|focus", said() + str(M.did), re.I) and "click" not in kinds()),
   ("okay turn it on for me", lambda: any_("open", "System Settings") or any_("url", "") or "click" in kinds()), ("write good morning in big green letters", lambda: any_("draw", "good morning"))]),
  "talk": ("Finder", "", [
-  ("Jarvis how are you doing today", lambda: M.said and not M.did), ("I'm feeling so tired today yaar", lambda: M.said and not M.did), ("so then he told me the match was crazy last night", lambda: not M.did), ("haan mummy main aa raha hoon khana laga do", quiet),
-  ("Jarvis who won the 2011 cricket world cup", lambda: re.search("india|भारत", said(), re.I)), ("aur captain kaun tha", lambda: re.search("dhoni|धोनी", said(), re.I)), ("what's 15 percent of 2400", lambda: re.search("360", said())), ("from now on call me boss", lambda: re.search("boss", " ".join(MEMO), re.I)), ("what did I ask you about cricket", lambda: re.search("world cup|2011|captain|dhoni", said(), re.I))]),
+  ("Lucy how are you doing today", lambda: M.said and not M.did), ("I'm feeling so tired today yaar", lambda: M.said and not M.did), ("so then he told me the match was crazy last night", lambda: not M.did), ("haan mummy main aa raha hoon khana laga do", quiet),
+  ("Lucy who won the 2011 cricket world cup", lambda: re.search("india|भारत", said(), re.I)), ("aur captain kaun tha", lambda: re.search("dhoni|धोनी", said(), re.I)), ("what's 15 percent of 2400", lambda: re.search("360", said())), ("from now on call me boss", lambda: re.search("boss", " ".join(MEMO), re.I)), ("what did I ask you about cricket", lambda: re.search("world cup|2011|captain|dhoni", said(), re.I))]),
 }
 G.update({
  "messy": ("Finder", "", [
@@ -106,7 +106,7 @@ G.update({
  "hindi": ("Finder", "", [
   ("यूट्यूब पे अरिजीत सिंह का गाना लगाओ", lambda: any_("url", "youtube")), ("ज़रा नीचे स्क्रॉल करना", lambda: any_("scroll", "down")), ("ab wapas upar jao", lambda: any_("scroll", "up") or any_("keys", "up|home")),
   ("kal ka mausam kaisa rahega dekh ke batao", lambda: any_("url", "weather|mausam") or M.said), ("notes khol ke likho ki kal subah gym jaana hai", lambda: any_("open", "Notes") and any_("type", "gym|जिम")),
-  ("is note ko english mein likh do", lambda: any_("type", "gym")), ("tum kaun ho", lambda: re.search("jarvis|जार्विस", said(), re.I)), ("chalo theek hai shukriya", lambda: not M.did)]),
+  ("is note ko english mein likh do", lambda: any_("type", "gym")), ("tum kaun ho", lambda: re.search("lucy|लूसी", said(), re.I)), ("chalo theek hai shukriya", lambda: not M.did)]),
  "steps": ("Finder", "", [
   ("open notes make a new note titled shopping then write milk and eggs then open calculator and add 45 and 30", lambda: any_("type", "shopping") and any_("type", "milk") and any_("open", "Calculator") and (any_("type", "45") or kinds().count("click") >= 5)),
   ("now go to youtube and search for how to make chai and scroll down twice", lambda: any_("url", "chai") and "scroll" in kinds()), ("play the one about street food", lambda: any_("click", "street food")), ("write the steps to make chai in a new note numbered", lambda: any_("open", "Notes") and re.search(r"1[.)][\s\S]*2[.)]", str(M.did))),
@@ -134,14 +134,17 @@ G["row"] = ("Brave Browser", "Leads - Google Sheets", [
   ("close both of the brave profiles and open the third brave profile which is named as MEERA and continue sending connection request from the role number 692", lambda: any_("profile", "Meera") and any_("requests", "692"))])
 G["row2"] = ("Brave Browser", "Leads - Google Sheets", [
   ("get going with the LinkedIn invites from road number", lambda: any_("requests", "row None") and not any_("requests", r"row \d")), ("continue the LinkedIn invites here, from row number seven twenty two", lambda: any_("requests", "row 722"))])
+G["later"] = ("Brave Browser", "Leads - Google Sheets", [
+  ("get all my LinkedIn invites out from the sheet, and when that's finished tell Priya on WhatsApp that it's all done", lambda: any_("requests", "") and any_("later", "Priya") and not any_("SENT", ""))])
 G["menus"] = ("Notes", "", [
   ("use the menu at the top to export this note as a PDF", lambda: any_("menu", "File > Export")), ("from the menu bar make the text bigger", lambda: any_("menu", "View|Format")), ("start the connection requests from the 5 7 2 row of my sheet for the Kiran account", lambda: any_("requests", "row 572"))])
 def main(groups, limit=58):
-    daemon.Jarvis.connect = lambda s, c, n=None, a="", t=False, row=None, hint=None: did("requests", f"{n} {a} row {row}") or "Sending 30 requests."
-    daemon.Jarvis.for_each = lambda s, c, plan, step: did("each", json.dumps(plan)) or "On it: 12 rows."
-    from jarvis import jobs; jobs.remember = lambda *a: None; jobs.remembered = lambda t: None
+    daemon.Lucy.connect = lambda s, c, n=None, a="", t=False, row=None, hint=None: did("requests", f"{n} {a} row {row}") or "Sending 30 requests."
+    daemon.Lucy.keep = lambda s, t: did("later", t) or "Okay, I'll do that once I'm finished."
+    daemon.Lucy.for_each = lambda s, c, plan, step: did("each", json.dumps(plan)) or "On it: 12 rows."
+    from lucy import jobs; jobs.remember = lambda *a: None; jobs.remembered = lambda t: None
     threading.Timer(limit, lambda: (print("OUT OF TIME", flush=True), os._exit(1))).start()
-    j = daemon.Jarvis(); cfg = config.load(); b = j.get_brain(cfg); b.p.warm()
+    j = daemon.Lucy(); cfg = config.load(); b = j.get_brain(cfg); b.p.warm()
     while b.p.turns: time.sleep(.05)
     browser.known[:] = NAMES; agent.write_atomic = lambda *a: None; memo = MEMO
     agent.instructions = lambda add=None: (memo.append(add) if add else None) or "\n".join(memo)

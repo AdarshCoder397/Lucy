@@ -18,7 +18,7 @@ S = {"a": [
  ("write a line poem about China Notes", "Writeter to line poem about chaiin notes", lambda: any_("open", "Notes") and any_("type", "chai|tea|sip|cup|steam|चाय") and not any_("type", "china")),
  ("Bruce Crow down a little bit More", "Bruce crawled down a little bit more", lambda: any_("scroll", "down"))]}
 threading.Timer(85, lambda: (print("OUT OF TIME", flush=True), os._exit(1))).start()
-j = daemon.Jarvis(); b = j.get_brain(config.load()); b.p.warm()
+j = daemon.Lucy(); b = j.get_brain(config.load()); b.p.warm()
 while b.p.turns: time.sleep(.05)
 browser.known[:] = ["Rahul", "Work"]; agent.write_atomic = lambda *a: None; agent.instructions = lambda add=None: ""
 ok = 0; group = S[sys.argv[1]]; M.app = "Finder"

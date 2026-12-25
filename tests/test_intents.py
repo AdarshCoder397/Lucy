@@ -1,7 +1,7 @@
 import sys, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from jarvis import intents as I
+from lucy import intents as I
 I.APPS = {n.lower(): n for n in ("WhatsApp", "Google Chrome", "Brave Browser", "Notes", "Calculator", "Finder", "Discord", "Terminal", "Music")}
 I.APPS.update({"chrome": "Google Chrome", "brave": "Brave Browser"})
 
@@ -40,7 +40,7 @@ CASES = {   # phrases, many taken from real voice transcripts -> expected fields
     "open youtube": dict(kind="url", label="youtube"), "open github.com": dict(kind="url", url="https://github.com"),
     "open notes and type buy milk": dict(kind="seq"),
     "stop": dict(kind="stop"), "ruko": dict(kind="stop"), "wait wait": None, "band karo": dict(kind="stop"), "cancel that": dict(kind="stop"),
-    "jarvis": dict(kind="hello"), "quit jarvis": dict(kind="quit"), "battery": dict(kind="battery"),
+    "lucy": dict(kind="hello"), "quit lucy": dict(kind="quit"), "battery": dict(kind="battery"),
     # ordinary conversation must never trigger anything
     "What the heck it's killing bro": None, "Meet you for what": None, "Ask me before you send a message okay": None,
     "Hey Arjun": None, "I was telling him that we should close the deal tomorrow": None, "the volume of work is high": None,

@@ -3,8 +3,8 @@ import json, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from jarvis import agent, brain, brains, config, daemon, hud, intents, planner
-from jarvis.brain import BrainDown, BrainError
+from lucy import agent, brain, brains, config, daemon, hud, intents, planner
+from lucy.brain import BrainDown, BrainError
 tmp = Path(tempfile.mkdtemp())
 for m, n in ((hud, "STATUS_JSON"), (brains, "BRAINS_JSON"), (agent, "ROUTES")): setattr(m, n, tmp / n)
 hud.speak = lambda *a, **k: None
@@ -235,9 +235,9 @@ class Smart(unittest.TestCase):
 class SignIn(unittest.TestCase):
     def setUp(self):
         brains.CodexAgent.usage = {}
-        from jarvis import daemon
+        from lucy import daemon
         (tmp / "BRAINS_JSON").unlink(missing_ok=True); Stub.down = {}; self.cfg = json.loads(json.dumps(CFG)); self.state, self.opened = "signin", []
-        self.p = brains.Brains(self.cfg, STUBS, check=False); self.b = agent.AgentBrain(self.cfg, self.p); self.j = daemon.Jarvis()
+        self.p = brains.Brains(self.cfg, STUBS, check=False); self.b = agent.AgentBrain(self.cfg, self.p); self.j = daemon.Lucy()
         def save(**k): self.cfg["llm"].update(k)
         def get(cfg): self.p.prefer(cfg["llm"]["provider"], True); return self.b
         class Done: returncode = 0
@@ -276,13 +276,13 @@ class Words(unittest.TestCase):
     def test_reset_time(self):
         self.assertAlmostEqual(agent.resets_in("Individual quota reached. Resets in 1h20m38s.") - time.time(), 4838, delta=2); self.assertIsNone(agent.resets_in("quota"))
     def test_phrases(self):
-        for t, name in (("use codex", "codex"), ("switch to claude", "claude"), ("switch brain to antigravity", "antigravity"), ("Jarvis, use the claude app", "claude"), ("codex use karo", "codex"), ("I think you should switch to Claude", "claude"), ("let's use codex", "codex")):
+        for t, name in (("use codex", "codex"), ("switch to claude", "claude"), ("switch brain to antigravity", "antigravity"), ("Lucy, use the claude app", "claude"), ("codex use karo", "codex"), ("I think you should switch to Claude", "claude"), ("let's use codex", "codex")):
             self.assertEqual(intents.parse(t), {"kind": "brain", "op": "use", "name": name}, t)
         for t in ("open claude", "use codex to write a poem", "tell claude hello", "change the font"): self.assertNotEqual((intents.parse(t) or {}).get("kind"), "brain", t)
-        for t in ("close yourself", "jarvis band ho ja"): self.assertEqual(intents.parse(t)["kind"], "quit", t)
+        for t in ("close yourself", "lucy band ho ja"): self.assertEqual(intents.parse(t)["kind"], "quit", t)
         for t in ("close the window", "make it stop", "band karo"): self.assertNotEqual((intents.parse(t) or {}).get("kind"), "quit", t)
     def test_same_sentence_twice_runs_once(self):
-        j = daemon.Jarvis(); ran = []; j.start = lambda t, *a, **k: ran.append(t)
+        j = daemon.Lucy(); ran = []; j.start = lambda t, *a, **k: ran.append(t)
         with mock.patch.object(daemon, "load", lambda: CFG):
             for t in ("open the youtube website", "Open the YouTube website"): j.handle({"text": t, "source": "typed"})
         self.assertEqual(len(ran), 1)

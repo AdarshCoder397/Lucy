@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest import mock
 import test_engine as T
 import test_mission as M
-from jarvis import actions, agent, browser, critical, cua, daemon, hud, intents, jobs, learn
+from lucy import actions, agent, browser, critical, cua, daemon, hud, intents, jobs, learn
 
 DAY = datetime.date(2026, 12, 25)
 HEAD = ["First name", "Last name", "Company", "LinkedIn Profile URL", "Sending account", "Next action", "Request sent?", "Requested at", "Planned date"]
@@ -15,14 +15,14 @@ PATIENCE = .15
 class World:
     """A browser with a sheet tab and LinkedIn. `kind` says how each profile behaves."""
     def __init__(self, rows, **kind):
-        self.t, self.kind = [HEAD] + rows, kind; self.tabs, self.at, self.cell, self.typed = [URL], 0, "A1", None; self.menu = self.dialog = False; self.sent, self.log, self.toast, self.clicked = [], [], "", []; self.opened = []; self.me = "Asha Rao"; self.sticky = False
+        self.t, self.kind = [HEAD] + rows, kind; self.tabs, self.at, self.cell, self.typed, self.inbox, self.miss = [URL], 0, "A1", None, False, 0; self.menu = self.dialog = False; self.sent, self.log, self.toast, self.clicked = [], [], "", []; self.opened = []; self.me = "Asha Rao"; self.sticky = False
     def who(self): u = self.tabs[self.at]; return next(f"{r[0]} {r[1]}" for r in self.t[1:] if r[3] == u)
     def page(self, app):
         out = []; add = lambda role, text, x=100, y=100: out.append({"role": role, "text": text, "cx": x, "cy": y, "x": x, "y": y, "w": 20, "h": 20, "url": ""})
         for i, u in enumerate(self.tabs): add("RadioButton", "Leads - Google Sheets" if u == URL else "Someone | LinkedIn", 20, 100 + 40 * i)
         u = self.tabs[self.at]
         if u == URL:
-            add("TextField", self.cell); r, c = int(self.cell[1:]), ord(self.cell[0]) - 65; add("TextArea", self.t[r - 1][c] if r <= len(self.t) else ""); return {"title": "Leads - Google Sheets", "url": u, "controls": out}
+            add("TextField", self.typed if self.inbox and self.typed else self.cell); r, c = int(self.cell[1:]), ord(self.cell[0]) - 65; add("TextArea", self.typed if self.typed and not self.inbox else self.t[r - 1][c] if r <= len(self.t) else "", 300); return {"title": "Leads - Google Sheets", "url": u, "controls": out}
         n = self.who(); k = self.kind.get(n.split()[0], "more")
         if k == "wall": return {"title": "Sign in", "url": "https://www.linkedin.com/checkpoint/x", "controls": out}
         if k == "gone": return {"title": "Page not found | LinkedIn", "url": "https://www.linkedin.com/404/", "controls": out}
@@ -48,17 +48,22 @@ class World:
             self.dialog = False
             if self.kind.get(self.who().split()[0]) == "limit": self.toast = "You've reached the weekly invitation limit"
             else: self.sent.append(self.who())
-        elif hit["role"] == "TextField": self.typed = ""
+        elif hit["role"] == "TextField":
+            if self.typed and not self.inbox: self.put()                  # leaving a cell keeps what was typed in it
+            self.inbox, self.typed = not self.miss, None; self.miss = max(0, self.miss - 1)
         return f"Clicked {t}."
     def type(self, text, c=None): self.typed = text; return "Typed it."
     def key(self, ks, c=None):
         k = "+".join(ks)
-        if k == "return" and self.typed: self.cell, self.typed = self.typed, None
+        if k == "return" and self.typed and not self.inbox: self.put()
+        elif k == "return" and self.typed: self.cell, self.typed, self.inbox = self.typed, None, False
+        elif k == "escape": self.typed, self.inbox = None, False
         elif k == "space" and self.tabs[self.at] == URL:
             r, c = int(self.cell[1:]) - 1, ord(self.cell[0]) - 65
             if not self.sticky: self.t[r][c] = "FALSE" if self.t[r][c] == "TRUE" else "TRUE"
         elif k == "cmd+w": self.tabs.pop(self.at); self.at = 0; self.menu = self.dialog = False
         return ""
+    def put(self): self.t[int(self.cell[1:]) - 1][ord(self.cell[0]) - 65], self.typed = self.typed, None
     def open(self, url, app=None, c=None): self.tabs.append(url); self.at = len(self.tabs) - 1; self.menu = self.dialog = False; self.opened.append(url); return ""
     def fetch(self, cells=""):
         if not cells: return [list(r) for r in self.t]
@@ -89,6 +94,13 @@ class Jobs(T.Base):
     def test_unconfirmed_is_not_ticked(self): self.assertEqual(self.go([row("Lena Fischer")], Lena="lost").ticked(), [])
     def test_a_tick_that_does_not_stick_stops_the_job(self):
         w = self.world([row("Lena Fischer"), row("Omar Haddad")]); w.sticky = True; s = jobs.Sheet.find(); r, who, t = jobs.requests(s, None, "Asha", today=DAY); said = []; jobs.Job(s, r, t, jobs.Connect(s, who), "x", lambda: False, said.append).thread.join(20); self.assertEqual(w.sent, ["Lena Fischer"]); self.assertIn("isn't ticked", said[0])
+    def test_never_types_an_address_into_a_cell(self):
+        for miss, cell in ((1, "G2"), (2, "G2"), (99, "A1")):
+            w = self.world([row("Lena Fischer")]); w.miss = miss; s = jobs.Sheet.find(); s.app = "Google Chrome"; before = [list(r) for r in w.t]
+            if miss < 3: s.go("G2", None)
+            else:
+                with self.assertRaises(jobs.Halt): s.go("G2", None)
+            self.assertEqual((w.t, w.cell, w.typed), (before, cell, None), miss)
     def test_wrong_account_or_person(self):
         w = self.world([row("Lena Fischer")]); w.me = "Ravi Kumar"; jobs.store(accounts={"Asha": ["Asha Rao"]}); s = jobs.Sheet.find(); r, who, t = jobs.requests(s, None, "Asha", today=DAY); said = []; jobs.Job(s, r, t, jobs.Connect(s, who), "x", lambda: False, said.append).thread.join(20); self.assertEqual(w.sent, []); self.assertIn("Ravi Kumar", said[0])
     def test_which_rows(self):
@@ -107,7 +119,7 @@ class Jobs(T.Base):
         head, r, tick = jobs.matching(s, {"Sending account": "Asha"}, "Request sent?", 5, None); jobs.Job(s, r, tick, jobs.Each(s, head, [{"do": "open_url", "url": "{LinkedIn Profile URL}"}, {"do": "click", "text": "Save {First name}"}], step), "x", lambda: False, lambda m: None).thread.join(20)
         self.assertEqual(did[1], ("click", "Save Lena")); self.assertEqual(w.ticked(), ["Lena Fischer", "Omar Haddad"]); self.assertEqual(w.tabs, [URL])
     def test_by_voice_without_the_brain(self):
-        self.world([row("Lena Fischer")]); j = daemon.Jarvis(); j.get_brain = lambda cfg: None; j.brain = mock.Mock(due=[], hold=0, spec=["due", "hold"])
+        self.world([row("Lena Fischer")]); j = daemon.Lucy(); j.get_brain = lambda cfg: None; j.brain = mock.Mock(due=[], hold=0, spec=["due", "hold"])
         with mock.patch.object(jobs, "due", lambda *a: True): j.handle({"text": "send all the connection requests from the Asha account", "source": "apple_speech"}); j.thread.join(5); j.repeat.thread.join(10)
         self.assertEqual(self.w.ticked(), ["Lena Fischer"]); self.assertEqual(j.brain.due, ["Finished. 1 done."])
 
@@ -120,10 +132,10 @@ class Questions(T.Base):
         self.assertNotEqual(intents.answer("should I send that to Priya yes or no", "send that to Priya, yes or no"), "yes")
     def test_the_answer_reaches_the_question(self):
         for first in ("should I click delete this note yes you have the full freedom to do and click things", "yes click it"):
-            did = []; j = daemon.Jarvis(); actions.pending.ask("confirm", ("click delete this note", lambda c: did.append(1) or "Clicked.")); hud._said.update(text="Should I click delete this note?", end=time.monotonic())
+            did = []; j = daemon.Lucy(); actions.pending.ask("confirm", ("click delete this note", lambda c: did.append(1) or "Clicked.")); hud._said.update(text="Should I click delete this note?", end=time.monotonic())
             j.handle({"text": first, "alt": "", "kind": "final", "ear": True, "source": "apple_speech"}); j.thread.join(2); hud._said.update(text="", end=0); self.assertEqual(did, [1], first)
     def test_only_its_own_echo_changes_nothing(self):
-        j = daemon.Jarvis(); actions.pending.ask("confirm", ("click delete this note", lambda c: "x")); j.handle({"text": "should I click delete this note", "source": "apple_speech"}); self.assertEqual(actions.pending.kind, "confirm"); self.assertIsNone(j.thread)
+        j = daemon.Lucy(); actions.pending.ask("confirm", ("click delete this note", lambda c: "x")); j.handle({"text": "should I click delete this note", "source": "apple_speech"}); self.assertEqual(actions.pending.kind, "confirm"); self.assertIsNone(j.thread)
     def test_invitations_are_not_messages(self):
         for l in ("Send without a note", "Invite Lena Fischer to connect", "Connect", "Follow Asha Rao", "Send invitation"): self.assertEqual(critical.needs_yes(l, "", "Button"), "", l)
         for l in ("Send", "Send now", "Pay now", "Delete", "Block Lena", "Log out", "Submit", "Withdraw"): self.assertTrue(critical.needs_yes(l, "", "Button"), l)

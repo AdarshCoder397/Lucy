@@ -3,7 +3,7 @@ import AppKit
 @main struct Draw { @MainActor static func main() {
     _ = NSApplication.shared
     let states: [(HUDState, String, String, Double)] = [(.idle, "Muted", "Click to start listening", 0), (.listening, "Listening", "open Notes and write a two-line poem about chai", 0), (.processing, "Thinking", "make it funnier", 0),
-        (.running, "Working  2 of 3", "Typing", 0.4), (.speaking, "Jarvis", "Codex hit its limit, so I'm using Claude now.", 0), (.needsYou, "Needs you", "Send “main late aaunga” to Priya? Yes or no.", 0), (.done, "Done", "", 1)]
+        (.running, "Working  2 of 3", "Typing", 0.4), (.speaking, "Lucy", "Codex hit its limit, so I'm using Claude now.", 0), (.needsYou, "Needs you", "Send “main late aaunga” to Priya? Yes or no.", 0), (.done, "Done", "", 1)]
     let w: CGFloat = 280, h: CGFloat = 130, rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(w * 4) * 2, pixelsHigh: Int(h * 2) * 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     let g = NSGraphicsContext(bitmapImageRep: rep)!, c = g.cgContext; c.scaleBy(x: 2, y: 2)
     for (n, s) in states.enumerated() {

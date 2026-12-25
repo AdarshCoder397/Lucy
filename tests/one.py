@@ -2,7 +2,7 @@
 import json, sys, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from jarvis import agent, brains, config, hud
+from lucy import agent, brains, config, hud
 t0 = time.monotonic(); at = lambda: f"{time.monotonic() - t0:.1f}s"
 hud.speak = lambda t, *a, **k: print(at(), "SAYS:", t, flush=True); hud.status = lambda *a, **k: None; agent.write_atomic = brains.write_atomic = lambda *a: None
 class B(agent.AgentBrain):

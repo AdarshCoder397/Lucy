@@ -4,7 +4,7 @@ from unittest import mock
 import test_engine as T
 import test_jobs as J
 import test_profiles as P
-from jarvis import actions, browser, cua, daemon, hud, intents, jobs, record
+from lucy import actions, browser, cua, daemon, hud, intents, jobs, record
 
 c = lambda role, text: {"role": role, "text": text, "cx": 1, "cy": 1, "x": 1, "y": 1, "w": 9, "h": 9, "url": ""}
 TOOLBAR = [c("Button", "Undo (⌘Z)"), c("Button", "Redo (⌘Y)"), c("CheckBox", "Bold (⌘B)"), c("Button", "Insert chart"), c("Button", "Increase decimal places"), c("PopUpButton", "Borders")]
@@ -20,10 +20,10 @@ class Sheets(unittest.TestCase):
 class Phrases(unittest.TestCase):
     def test_what_was_really_said(self):
         k = lambda t: intents.parse(t) or {}
-        for t, n in (("now I want you to go on the road number 542", 542), ("go to The Road number 632 bitch", 632), ("go on the road number 572", 572), ("go to row 6 3 2", 632), ("Jarvis jump to the row number 12 please", 12)): self.assertEqual(k(t), {"kind": "row", "row": n}, t)
+        for t, n in (("now I want you to go on the road number 542", 542), ("go to The Road number 632 bitch", 632), ("go on the road number 572", 572), ("go to row 6 3 2", 632), ("Lucy jump to the row number 12 please", 12)): self.assertEqual(k(t), {"kind": "row", "row": n}, t)
         for t, n in (("Okay now what I want you to do is go to go to the road number 632 and start sending out connection request one by one and just continue doing what I've told you before", 632),
                      ("this is an editable sheet so just start start sending out connections and start checking the boxes just start working bitch", None),
-                     ("Jarvis start sending out connections from the road number 572", 572), ("send out 20 connections from the Ravi account", None)): i = k(t); self.assertEqual((i.get("kind"), i.get("row")), ("connect", n), t)
+                     ("Lucy start sending out connections from the road number 572", 572), ("send out 20 connections from the Ravi account", None)): i = k(t); self.assertEqual((i.get("kind"), i.get("row")), ("connect", n), t)
         self.assertEqual(k("send out 20 connections from the Ravi account")["account"], "ravi"); self.assertEqual(k("open the sheet in the personal brave profile and do the same from row 632")["browser"], "Brave Browser")
         for t in ("go to row 5 and delete it", "you dialled the wrong number 602", "go to the road", "copy the sheet and close this chrome profile and then open a brave profile named as personal and start sending out connections from Road number 632"): self.assertNotIn(k(t).get("kind"), ("row", "move"), t)
     def test_which_account(self):
@@ -45,6 +45,24 @@ class Understands(unittest.TestCase):
             for then in ("send all the connection requests", "go to row number 5"):
                 with self.assertRaises(actions.Unsure) as e: actions.run({"kind": "profile", "name": "Work", "browser": None, "then": then, "said": ""}, {}, threading.Event())
                 self.assertIn(then, str(e.exception))
+    def test_the_name(self):
+        from lucy import ears
+        for heard in ("Lucy stop", "Luci stop", "lucy store", "Lousy stop", "लूसी stop", "hey loosy stop"): self.assertTrue(intents.is_stop(ears.repair(heard, "", {}) if heard[0] < "z" else heard), heard)
+        self.assertTrue(intents.addressed("Lucy what time is it")); self.assertFalse(intents.addressed("what a lousy movie")); self.assertFalse(intents.addressed("friday what time is it"))
+        self.assertEqual(intents.parse("Lucy open Notes please")["kind"], intents.parse("open Notes")["kind"]); self.assertEqual(intents.parse("close yourself Lucy")["kind"], "quit")
+    def test_afterwards(self):
+        k = intents.afterwards
+        for t, now, then in (("So once you are done sending all the connection request I want you to open WhatsApp and text Priya Jaipur Bhai that all the connections have been sent", "", "I want you to open WhatsApp and text Priya Jaipur Bhai that all the connections have been sent"),
+            ("when it's finished play some music", "", "play some music"), ("once all the requests are sent, message Priya that it is done", "", "message Priya that it is done"), ("after that open Notes", "", "open Notes"), ("open YouTube once you're done", "", "open YouTube"),
+            ("text Priya that everything is sent once you are done with the requests", "", "text Priya that everything is sent"), ("jab ho jaye to WhatsApp kholo", "", "WhatsApp kholo"), ("uske baad Priya ko message kar dena", "", "Priya ko message kar dena"),
+            ("start sending connections from row number 692 and once you're done open WhatsApp", "start sending connections from row number 692", "open WhatsApp"), ("send 30 connection requests and then open WhatsApp and text Priya", "send 30 connection requests", "open WhatsApp and text Priya")): self.assertEqual(k(t), (now, then), t)
+        for t in ("text Priya that we'll meet once it is over", "when I am done with lunch I will call you", "open Notes and then write a poem", "what do you do when you are done", "start sending connections from row number 692", "once upon a time there was a king", "are you done", "tell me when the next match is", "keep sending connection requests until you are done"): self.assertIsNone(k(t), t)
+    def test_whatsapp_still_opening(self):
+        from lucy import whatsapp as wa
+        full = {"snapshot_id": "s1", "tree_markdown": '- [1] AXButton (Priya) [id=x]\n'}; seen = [{}, {"snapshot_id": "s0", "tree_markdown": ""}, full]
+        with mock.patch.object(wa, "window", lambda n: (1, 2, {"bounds": {}})), mock.patch.object(wa, "cli", lambda *a, **k: seen.pop(0) if len(seen) > 1 else seen[0]), mock.patch.object(wa, "pause", lambda *a: None):
+            self.assertEqual(wa._read()[0], "s1"); seen[:] = [{}]
+            with self.assertRaises(wa.Stop): wa._read()
     def test_names(self):
         for t in ("{:memberName}", "member name", "Member Name", "%s", "", "undefined1"): self.assertEqual(jobs.named(t), "", t)
         for t in ("Katharina Lind", "José Díaz", "Anne-Marie O'Neil", "सुमन राव"): self.assertEqual(jobs.named(t), t)
@@ -58,7 +76,7 @@ class Evening(Stage):
     """Said to the engine itself, with a pretend brain that records what it is asked."""
     def setUp(self):
         super().setUp(); self.said = []; b = self.b = mock.Mock(spec=["due", "hold", "notes", "ask", "last", "calls", "log", "started"]); b.due, b.hold, b.notes, b.last, b.calls, b.log, b.started = [], 0, [], 0, 0, [], 0; b.ask.side_effect = lambda t, c, **k: "ok"
-        self.j = daemon.Jarvis(); self.j.get_brain = lambda cfg: b; self.j.brain = b; p = mock.patch.object(jobs, "due", lambda *a: True); p.start(); self.addCleanup(p.stop); record.log.forget(); browser.last = ""
+        self.j = daemon.Lucy(); self.j.get_brain = lambda cfg: b; self.j.brain = b; p = mock.patch.object(jobs, "due", lambda *a: True); p.start(); self.addCleanup(p.stop); record.log.forget(); browser.last = ""
     def say(self, t):
         T.spoken.clear(); self.j.latest = ("", 0.0); self.j.handle({"text": t, "source": "apple_speech"}); self.j.thread.join(9)
         if self.j.repeat: self.j.repeat.thread.join(20)
@@ -78,9 +96,9 @@ class Evening(Stage):
         self.say("go on the road number 4"); self.assertEqual(w.cell, "A4"); self.say("okay now start sending out connection requests one by one"); self.assertEqual(w.ticked(), ["Nina Costa", "Ada Lane"])
     def asked(self): return [x for x in [*self.said_all, *map(str, self.b.due)] if "?" in x]
     def run_all(self, *said):
-        self.said_all = []
-        for t in said:
-            self.said_all += self.say(t)
+        if said: self.said_all = []
+        for t in said or [""]:
+            if t: self.said_all += self.say(t)
             for _ in range(400):                                # until it has settled by itself
                 r = self.j.repeat
                 if not (r and r.alive()) and not (self.j.thread and self.j.thread.is_alive()) and not any(x.name == "sort out" for x in threading.enumerate()): break
@@ -114,6 +132,26 @@ class Evening(Stage):
         w = self.two("Farida Noor"); jobs.store(accounts={"Asha": ["Asha Rao"]}); self.run_all("send all the connection requests from the Asha account"); self.assertEqual(w.sent, []); self.assertEqual(self.asked(), [])
     def test_old_answers_still_count(self):
         w = self.two("Farida Noor"); jobs.store(accounts={"Asha": "Farida Noor"}); self.run_all("send all the connection requests from the Asha account"); self.assertEqual(len(w.sent), 2)
+    def after(self, *said):
+        did = []; self.j.quit.clear()
+        self.b.log, self.b.notes = [], []
+        with mock.patch.object(actions, "run", mock.Mock(side_effect=actions.Unsure(""))), mock.patch.object(self.b, "ask", lambda text, c, **k: did.append((text, list(self.b.notes)))):
+            hold = [True]; self.j.talking = lambda: hold[0]; self.said_all = []          # everything is said before the first row is done
+            for t in said: self.j.handle({"text": t, "source": "typed"}); self.j.thread.join(5)
+            self.said_all += map(str, T.spoken); hold[0] = False; self.j.repeat.thread.join(10)
+            for _ in range(300):
+                while self.b.due: self.said_all.append(str(self.b.due.pop(0)))
+                if self.j.next: t, self.j.next = self.j.next, ""; self.j.handle({"text": t, "source": "typed"}); self.j.thread.join(5); break
+                if not any(x.name == "go on" for x in threading.enumerate()): break
+                time.sleep(.01)
+        return did
+    def test_does_the_next_step_when_the_job_is_over(self):
+        for said in (("send all the connection requests from the Katarina account", "So once you are done sending all the connection request I want you to open the notes and tell Priya sis that all the connections have been sent"), ("send all the connection requests from the Katarina account and once you're done sending them open the notes and tell Priya sis that all the connections have been sent",)):
+            w = self.two(); did = self.after(*said); self.assertEqual(w.ticked(), ["Lena Fischer", "Omar Haddad"]); self.assertEqual([d[0] for d in did], [did[0][0]] if did else ["missing"]); self.assertIn("Priya sis that all the connections have been sent", did[0][0]); self.assertIn("2 done", " ".join(did[0][1])); self.assertEqual(self.j.later, []); self.assertIn("Priya", " ".join(self.b.log)); self.assertFalse([x for x in self.said_all if "Already on it" in x])
+    def test_not_after_a_job_that_stopped_early(self):
+        w = self.two("Farida Noor"); w.limit = True; self.j.later = ["tell Priya it is all sent"]; self.j.later_at = time.monotonic(); j = mock.Mock(); self.j.repeat = j; self.j.go_on(j, "I stopped: LinkedIn shows a limit. 1 done."); self.assertEqual((self.j.later, self.j.next), ([], "")); self.assertIn("haven't done the next step", str(self.b.due[-1]))
+    def test_stop_drops_the_next_step(self):
+        self.two(); self.j.later = ["open the notes"]; self.run_all("stop"); self.assertEqual(self.j.later, [])
     def test_waits_for_the_number(self):
         w = self.two(); T.spoken.clear(); self.j.handle({"text": "Okay now I want you to start sending out connection from Road number", "source": "apple_speech"}); self.assertTrue(self.j.held); self.assertEqual(w.sent, [])
         self.run_all("3"); self.assertEqual(w.sent[:1] or ["-"], w.sent[:1] or ["-"]); self.assertNotIn("Lena Fischer", w.sent)
@@ -151,17 +189,20 @@ class Unreliable(J.World):
         p = super().page(app)
         if p["url"] != J.URL and self.bad(): return {**p, "controls": p["controls"][:2], "title": "LinkedIn"}
         return p
-    def click(self, hit, *a): return "The click was refused." if self.bad() else super().click(hit, *a)
+    def click(self, hit, *a):
+        if hit["role"] == "TextField" and self.bad(): self.miss = 1          # says it clicked, but the Name box never got it
+        return "The click was refused." if self.bad() else super().click(hit, *a)
     def key(self, ks, c=None):
         if self.bad(): return "refused"
+        if self.inbox and not self.typed and ks == ["space"]: return ""
         if ks == ["space"] and self.tabs[self.at] == J.URL and self.t[int(self.cell[1:]) - 1][6] == "TRUE": self.untick.append(self.cell)
         return super().key(ks, c)
 
 class Storm(Stage):
     def run_one(self, seed, rate):
-        rows = [J.row(f"P{i} Lee{i}") for i in range(6)]; w = Unreliable(rows, seed, rate); t0 = time.monotonic()
+        rows = [J.row(f"P{i} Lee{i}") for i in range(6)]; w = Unreliable(rows, seed, rate); was = [l[:6] for l in w.t]; t0 = time.monotonic()
         with mock.patch.object(J, "World", lambda r, **k: w), mock.patch.object(J, "PATIENCE", .3): self.go(rows)
-        self.assertFalse(self.j.thread.is_alive(), seed); self.assertEqual(len(self.said), 1, seed); self.assertEqual(len(w.sent), len(set(w.sent)), f"sent twice, seed {seed}"); self.assertLessEqual(set(w.ticked()), set(w.sent), f"ticked but not sent, seed {seed}"); self.assertEqual(w.untick, [], seed)
+        self.assertFalse(self.j.thread.is_alive(), seed); self.assertEqual(len(self.said), 1, seed); self.assertEqual(len(w.sent), len(set(w.sent)), f"sent twice, seed {seed}"); self.assertLessEqual(set(w.ticked()), set(w.sent), f"ticked but not sent, seed {seed}"); self.assertEqual(w.untick, [], seed); self.assertEqual([l[:6] for l in w.t], was, f"a cell was overwritten, seed {seed}")
         self.assertLessEqual(len(set(w.sent) - set(w.ticked())), 3, seed); return len(w.ticked()), w.faults, time.monotonic() - t0
     def storm(self, seeds, rate, least):
         got = [self.run_one(s, rate) for s in seeds]; done = sum(g[0] for g in got) / (6 * len(got)); print(f"{len(got)} jobs, {sum(g[1] for g in got)} faults, {done:.0%} of rows done, slowest {max(g[2] for g in got):.1f} s"); self.assertGreaterEqual(done, least)

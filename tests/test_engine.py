@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pathlib
-from jarvis import actions, agent, brain, browser, config, hands, cua, daemon, hud, intents, learn, overlay, screen, whatsapp as wa
+from lucy import actions, agent, brain, browser, config, hands, cua, daemon, hud, intents, learn, overlay, screen, whatsapp as wa
 
 CFG = json.loads(json.dumps(config.DEFAULTS))
 CFG["talk"] = "all"          # most tests check the words; class Independent checks the silence
@@ -29,9 +29,9 @@ class Mock(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b"data: [DONE]\n\n")
         except OSError: pass
 
-from jarvis import record
+from lucy import record
 record.log = record.Record(tmp / "activity.jsonl")
-from jarvis import jobs as _jobs; _jobs.STORE = tmp / "jobs.json"          # no test may touch the user's own files
+from lucy import jobs as _jobs; _jobs.STORE = tmp / "jobs.json"          # no test may touch the user's own files
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -44,7 +44,7 @@ class Base(unittest.TestCase):
 
 class Messaging(Base):
     def setUp(self):
-        super().setUp(); self.sent = []; self.j = daemon.Jarvis()
+        super().setUp(); self.sent = []; self.j = daemon.Lucy()
         for p in (mock.patch.object(wa, "open_chat", lambda c, cancel=None: CHAT), mock.patch.object(wa, "send", lambda c, t, cancel=None: self.sent.append(t) or "Sent.")):
             p.start(); self.addCleanup(p.stop)
     def say(self, t, src="apple_speech"):
@@ -87,7 +87,7 @@ class WhatsAppTree(unittest.TestCase):
 
 class Interrupt(Base):
     def test_divert_and_background_talk(self):
-        j, log = daemon.Jarvis(), []
+        j, log = daemon.Lucy(), []
         def slow(i, cfg, c, escalate=False):
             log.append(i["kind"])
             if i["kind"] == "open":
@@ -257,7 +257,7 @@ class Agent(Base):
         if j.held: j.handle({"text": "", "source": "apple_speech"})
         if j.thread: j.thread.join(2)
     def daemon(self):
-        j = daemon.Jarvis(); j.get_brain = lambda cfg: self.b; j.brain = self.b; return j
+        j = daemon.Lucy(); j.get_brain = lambda cfg: self.b; j.brain = self.b; return j
     def test_failed_phrases_reach_the_brain(self):
         for t in ("Write a poem to line poem about Chai in Notes", "I want you to open Notes and write a two line poem about Chai", "Can you use your fucking brain", "Bro it's not working bro"):
             self.p.asked.clear(); self.heard(self.daemon(), t); self.assertEqual(len(self.p.asked), 1, t); self.assertIn(t, self.p.asked[0]); self.assertNotIn("type", [d[0] for d in self.did])
@@ -265,12 +265,12 @@ class Agent(Base):
         self.heard(self.daemon(), "You write", "a poem about chai in notes"); self.assertEqual(len(self.p.asked), 1); self.assertIn("You write a poem about chai", self.p.asked[0])
     def test_background_talk_leaves_a_task_alone_but_steering_changes_it(self):
         def slow(c, h): time.sleep(.6); yield "Done."
-        self.p.script = slow; j = self.daemon(); j.handle({"text": "Jarvis draw a clock", "source": "apple_speech"}); time.sleep(.1)
+        self.p.script = slow; j = self.daemon(); j.handle({"text": "Lucy draw a clock", "source": "apple_speech"}); time.sleep(.1)
         j.handle({"text": "so then she told me the weather was nice", "source": "apple_speech"}); self.assertEqual(len(self.p.asked), 1)
-        self.b.calls = 1; self.heard(j, "make it red instead"); self.assertEqual(len(self.p.asked), 2); self.assertIn("You were working on: Jarvis draw a clock", self.p.asked[1])
+        self.b.calls = 1; self.heard(j, "make it red instead"); self.assertEqual(len(self.p.asked), 2); self.assertIn("You were working on: Lucy draw a clock", self.p.asked[1])
 
 class Live(Agent):
-    """Words arriving while the user is still talking, while Jarvis works, and while it speaks."""
+    """Words arriving while the user is still talking, while Lucy works, and while it speaks."""
     def talk(self, j, *events, gap=.03):
         for kind, text in events: j.handle({"text": text, "kind": kind, "ear": True, "partial": kind != "final", "alt": "", "source": "apple_speech"}); time.sleep(gap)
     def done(self, j):
@@ -294,34 +294,34 @@ class Live(Agent):
         seen = []
         def work(c, h):
             seen.append(h("do_steps", {"steps": [{"do": "type", "text": "one"}, {"do": "wait", "seconds": .5}, {"do": "type", "text": "two"}]})); seen.append(h("do_steps", {"steps": [{"do": "type", "text": "blue"}]})); yield "Changed it."
-        self.p.script = work; j = self.daemon(); self.talk(j, ("final", "Jarvis write one and two")); time.sleep(.15)
+        self.p.script = work; j = self.daemon(); self.talk(j, ("final", "Lucy write one and two")); time.sleep(.15)
         self.talk(j, ("words", "no wait make it"), ("final", "no wait make it blue")); self.done(j)
         self.assertEqual([d[1] for d in self.did], ["one", "blue"]); self.assertIn("make it blue", seen[0]); self.assertIn("were not run", seen[0]); self.assertEqual(len(self.p.asked), 1)
     def test_steps_wait_while_the_user_is_talking_then_go_on(self):
         self.p.script = lambda c, h: iter([h("do_steps", {"steps": [{"do": "type", "text": "one"}, {"do": "wait", "seconds": .2}, {"do": "type", "text": "two"}]}) and "Done."])
-        j = self.daemon(); self.talk(j, ("final", "Jarvis write one and two")); time.sleep(.1); self.talk(j, ("words", "actually")); time.sleep(.6); self.assertEqual(len(self.did), 1); self.done(j); self.assertEqual(len(self.did), 2)
+        j = self.daemon(); self.talk(j, ("final", "Lucy write one and two")); time.sleep(.1); self.talk(j, ("words", "actually")); time.sleep(.6); self.assertEqual(len(self.did), 1); self.done(j); self.assertEqual(len(self.did), 2)
     def test_background_talk_does_not_hold_it_up(self):
         self.p.script = lambda c, h: iter([h("do_steps", {"steps": [{"do": "wait", "seconds": .2}, {"do": "type", "text": "two"}]}) and "Done."])
-        j = self.daemon(); self.talk(j, ("final", "Jarvis write two")); self.talk(j, ("words", "she told me the weather")); time.sleep(.5); self.assertEqual(len(self.did), 1); self.done(j)
+        j = self.daemon(); self.talk(j, ("final", "Lucy write two")); self.talk(j, ("words", "she told me the weather")); time.sleep(.5); self.assertEqual(len(self.did), 1); self.done(j)
     def test_stop_acts_at_the_first_pause(self):
         self.p.script = lambda c, h: iter([h("do_steps", {"steps": [{"do": "wait", "seconds": 3}, {"do": "type", "text": "x"}]}) and "Done."])
-        j = self.daemon(); self.talk(j, ("final", "Jarvis write x")); time.sleep(.1); self.talk(j, ("words", "stop"), ("pause", "stop")); self.assertFalse(j.busy()); self.assertEqual(self.did, [])
+        j = self.daemon(); self.talk(j, ("final", "Lucy write x")); time.sleep(.1); self.talk(j, ("words", "stop"), ("pause", "stop")); self.assertFalse(j.busy()); self.assertEqual(self.did, [])
     def test_its_own_voice_is_ignored_but_the_user_is_not(self):
         j = self.daemon()
         with mock.patch.object(hud, "lately", lambda tail=0: "Your notes are open. Should I send it to Priya?"):
             self.talk(j, ("words", "your notes are"), ("final", "your notes are open should I send it to Priya")); self.done(j); self.assertEqual(self.p.asked, [])
             self.talk(j, ("words", "your notes are open"), ("final", "your notes are open actually scroll down")); self.done(j); self.assertEqual(self.did, [("scroll", "down")])
     def test_a_misheard_stop_after_its_name(self):
-        from jarvis import ears
-        self.assertTrue(intents.is_stop(re.sub("(?i)jarvis ", "", ears.repair("Jarvis store", "", [])))); self.assertEqual(ears.repair("Jarvis store the file", "", []), "Jarvis store the file")
+        from lucy import ears
+        self.assertTrue(intents.is_stop(re.sub("(?i)lucy ", "", ears.repair("Lucy store", "", [])))); self.assertEqual(ears.repair("Lucy store the file", "", []), "Lucy store the file")
         j = self.daemon()
-        with mock.patch.object(j, "start") as go: self.talk(j, ("words", "Jarvis store"), ("final", "Jarvis store")); self.assertEqual(go.call_args[0][1](None), "Stopped.")
+        with mock.patch.object(j, "start") as go: self.talk(j, ("words", "Lucy store"), ("final", "Lucy store")); self.assertEqual(go.call_args[0][1](None), "Stopped.")
     def test_its_name_silences_it_mid_reply(self):
         j = self.daemon(); reply = "Sunlight looks white but it's made of all the colours of the rainbow."
         with mock.patch.object(hud, "lately", lambda tail=0: reply), mock.patch.object(hud, "speaking", lambda: True), mock.patch.object(j, "interrupt") as cut:
-            self.talk(j, ("words", "sunlight looks white but")); cut.assert_not_called(); self.talk(j, ("words", "sunlight looks white but it's Jarvis")); cut.assert_called()
+            self.talk(j, ("words", "sunlight looks white but")); cut.assert_not_called(); self.talk(j, ("words", "sunlight looks white but it's Lucy")); cut.assert_called()
     def test_a_yes_right_after_the_question_counts(self):
-        from jarvis import ears
+        from lucy import ears
         self.assertTrue(ears.late_yes("should I close Google Chrome yes or no yes", "Should I close Google Chrome? Yes or no? Yes"))
         for a, b in (("should I send it yes or no", "Should I send it? Yes or no?"), ("yes or no yes", "yes or no"), ("say yes or no no", "say yes or no? No"), ("yes or no yes I agree with him", "yes or no yes I agree with him")): self.assertFalse(ears.late_yes(a, b), a)
     def test_a_yes_over_its_own_voice_sends_nothing(self):
@@ -352,10 +352,10 @@ for l in sys.stdin:
         with self.assertRaises(brain.BrainError): self.get(self.a.begin("bad", None))
     def call(self, name, args, token=None):
         import os, subprocess
-        env = json.load(open(self.a.dir + "/work/.agents/mcp_config.json"))["mcpServers"]["jarvis"]["env"]
-        if token: env["JARVIS_TOKEN"] = token
+        env = json.load(open(self.a.dir + "/work/.agents/mcp_config.json"))["mcpServers"]["lucy"]["env"]
+        if token: env["LUCY_TOKEN"] = token
         req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}) + "\n"
-        out = subprocess.run(["/usr/bin/python3", "-B", str(config.BASE / "jarvis" / "mcp_tools.py")], input=req, capture_output=True, text=True, env={**os.environ, **env}).stdout
+        out = subprocess.run(["/usr/bin/python3", "-B", str(config.BASE / "lucy" / "mcp_tools.py")], input=req, capture_output=True, text=True, env={**os.environ, **env}).stdout
         return json.loads(out)["result"]["content"]
     def test_tools_work_only_during_a_request_and_with_the_token(self):
         time.sleep(.3); self.assertIn("Refused", self.call("look", {})[0]["text"])
@@ -460,8 +460,8 @@ class Precise(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(cua, "BASE", pathlib.Path(d)):
             self.assertFalse(cua.under_orb(5, 5)); (pathlib.Path(d) / "orb.json").write_text('{"x":800,"y":40,"w":60,"h":60}'); self.assertTrue(cua.under_orb(820, 70)); self.assertFalse(cua.under_orb(700, 70)); self.assertFalse(cua.under_orb(None, None))
     def test_a_playing_video_is_not_the_user(self):
-        j = daemon.Jarvis(); f = lambda t: j.hear({"text": t, "ear": True, "kind": "final", "alt": "", "playing": "Google Chrome"})
-        with mock.patch.object(hud, "lately", lambda tail=0: ""): self.assertIsNone(f("open the door and run")); self.assertEqual(f("Jarvis open Notes")["text"], "Jarvis open Notes"); self.assertEqual(f("stop")["text"], "stop")
+        j = daemon.Lucy(); f = lambda t: j.hear({"text": t, "ear": True, "kind": "final", "alt": "", "playing": "Google Chrome"})
+        with mock.patch.object(hud, "lately", lambda tail=0: ""): self.assertIsNone(f("open the door and run")); self.assertEqual(f("Lucy open Notes")["text"], "Lucy open Notes"); self.assertEqual(f("stop")["text"], "stop")
 
 class Highlight(unittest.TestCase):
     def setUp(self):

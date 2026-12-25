@@ -42,7 +42,7 @@ S = {"a": [
  ("two commands in one breath", "Finder", [("open calculator and work out twelve times twelve", None)], lambda: any_("open", "Calculator") and (kinds().count("click") >= 5 or any_("type", "12"))),
  ("mixed hindi", "Finder", [("notes kholo aur likho kal subah gym jaana hai", None), ("nahi shaam ko likho", None)], lambda: re.search("shaam|शाम", typed(), re.I))]}
 threading.Timer(100, lambda: (print("OUT OF TIME", flush=True), os._exit(1))).start()
-j = daemon.Jarvis(); b = j.get_brain(config.load()); b.p.warm()
+j = daemon.Lucy(); b = j.get_brain(config.load()); b.p.warm()
 while b.p.turns: time.sleep(.05)
 browser.known[:] = ["Rahul", "Sam (SamMedia 00)", "Work"]; agent.write_atomic = lambda *a: None; agent.instructions = lambda add=None: ""
 ok = 0; group = S[sys.argv[1]]
